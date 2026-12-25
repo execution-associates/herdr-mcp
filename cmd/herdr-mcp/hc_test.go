@@ -152,7 +152,7 @@ func TestStdioBackendHC(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	if got := session.InitializeResult().Instructions; got != hcServerInstructions("t3") || !strings.HasPrefix(got, "You are in hc terminal t3,") || len(got) > 2048 {
+	if got := session.InitializeResult().Instructions; got != hcServerInstructions("t3", "") || !strings.HasPrefix(got, "You are in hc terminal t3,") || len(got) > 2048 {
 		t.Fatalf("instructions (%d bytes) = %q", len(got), got)
 	}
 	if !names["terminal_list"] || !names["terminal_send"] || names["server_stop"] {
@@ -203,7 +203,9 @@ func TestStdioBackendHC(t *testing.T) {
 		t.Fatalf("terminal_run = %+v", task.Content[0])
 	}
 	seen("templates.list")
-	seen("terminal.run")
+	if own, _ := os.Getwd(); seen("terminal.run")["cwd"] != own {
+		t.Fatalf("the helper did not start in the bridge's folder")
+	}
 	seen("terminal.wait")
 	if params := seen("terminal.send"); params["text"] != "fix it" {
 		t.Fatalf("terminal.send = %v", params)
@@ -292,8 +294,8 @@ func TestServeBackendHCSendsItsOwnCallerAndHonoursItsPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	if got := session.InitializeResult().Instructions; got != hcInstructions {
-		t.Fatalf("serve instructions = %q", got)
+	if got := session.InitializeResult().Instructions; got != hcServerInstructions("", "") || !strings.HasPrefix(got, "Pass cwd") || len(got) > 2048 {
+		t.Fatalf("serve instructions (%d bytes) = %q", len(got), got)
 	}
 }
 

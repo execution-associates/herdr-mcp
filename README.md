@@ -230,6 +230,11 @@ instructions also tell the agent which terminal it is in. All clients of one
 send started. A failed call also carries `hc`'s `kind` and `hint`, when `hc`
 sends them.
 
+**Folders.** Over `stdio`, commands and relative paths start in the folder the
+bridge was started in, normally your client's project, as with the `hc` command.
+Over `serve`, or if the client starts the bridge in `/`, its folder isn't known:
+pass `cwd`, or they start in the core's. On another machine (`on`), they start in its home.
+
 **First task.** Give `terminal_run` a `task` to start an agent with its first
 message. A template gets it after its own text; any other program only if it
 reports `idle` within 45 s. The result keeps the terminal's address, and

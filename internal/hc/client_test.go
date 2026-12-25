@@ -359,6 +359,34 @@ func TestTextParams(t *testing.T) {
 	}
 }
 
+// The reported problem: without cwd, a helper started, and a relative path was
+// written, in the folder the core was started in.
+func TestCallsStartInTheClientsFolder(t *testing.T) {
+	fake := fakeCore(t, greetThen(func(string) string { return done }))
+	c := client(t, fake.socket)
+	for _, test := range []struct{ folder, method, params, want string }{
+		{"/app", "terminal.run", `{"argv":["claude"]}`, `{"argv":["claude"],"cwd":"/app"}`},
+		{"/app", "terminal.run", `{"argv":["claude"],"cwd":null}`, `{"argv":["claude"],"cwd":"/app"}`},
+		{"/app", "file.write", `{"path":"notes.txt","text":""}`, `{"cwd":"/app","data":"","path":"notes.txt"}`},
+		{"/app", "file.read", `{"path":"a","cwd":"src/../lib"}`, `{"cwd":"/app/lib","path":"a"}`},
+		{"/app", "file.read", `{"path":"a","cwd":"/other"}`, `{"path":"a","cwd":"/other"}`},
+		// The folder means nothing on another machine.
+		{"/app", "file.read", `{"path":"a","on":"box"}`, `{"path":"a","on":"box"}`},
+		{"/app", "terminal.get", `{"terminal":"t7"}`, `{"terminal":"t7"}`},
+		{"", "terminal.run", `{"argv":["claude"]}`, `{"argv":["claude"]}`},
+	} {
+		c.Folder = test.folder
+		if _, err := c.Call(context.Background(), test.method, json.RawMessage(test.params)); err != nil {
+			t.Fatal(err)
+		}
+		fake.mu.Lock()
+		if got := string(fake.params); got != test.want {
+			t.Errorf("%s %s: hc got %s, want %s", test.method, test.params, got, test.want)
+		}
+		fake.mu.Unlock()
+	}
+}
+
 func TestExecStreams(t *testing.T) {
 	for _, test := range []struct{ reply, want string }{
 		{`{"code":2,"stdout":"w6k=","stderr":"bm8K"}`, `{"code":2,"stderr":"no\n","stdout":"é"}`},
