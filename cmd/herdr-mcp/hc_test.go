@@ -151,8 +151,8 @@ func TestStdioBackendHC(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	if got := session.InitializeResult().Instructions; got != hcInstructions {
-		t.Fatalf("instructions = %q", got)
+	if got := session.InitializeResult().Instructions; got != hcServerInstructions("t3") || !strings.HasPrefix(got, "You are in hc terminal t3,") || len(got) > 2048 {
+		t.Fatalf("instructions (%d bytes) = %q", len(got), got)
 	}
 	if !names["terminal_list"] || !names["terminal_send"] || names["server_stop"] {
 		t.Fatalf("tools = %v", names)
@@ -281,6 +281,18 @@ func TestServeBackendHCSendsItsOwnCallerAndHonoursItsPolicy(t *testing.T) {
 	}
 	if params := (<-requests)["params"].(map[string]any); params["caller"] != fmt.Sprintf("herdr-mcp:%d", os.Getpid()) {
 		t.Fatalf("serve caller: %v", params)
+	}
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	if _, err := bundle.Server.MCP.Connect(ctx, serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "serve-test", Version: "test"}, nil).Connect(ctx, clientSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if got := session.InitializeResult().Instructions; got != hcInstructions {
+		t.Fatalf("serve instructions = %q", got)
 	}
 }
 

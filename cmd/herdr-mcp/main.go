@@ -36,26 +36,34 @@ const healthProbeTimeout = 3 * time.Second
 
 const defaultDenyMethods = "events.subscribe,pane.report_agent,pane.report_agent_session,pane.report_metadata,workspace.report_metadata,pane.clear_agent_authority,pane.release_agent,pane.graphics.*,server.ssh_agent.register"
 
-const hcInstructions = `Each tool calls one herdr-core (hc) method, named with underscores for dots: terminal_list calls terminal.list. A tool named here but missing from your list is off, and only the operator can enable it.
+const hcInstructions = `Tools are herdr-core (hc) methods: terminal_list calls terminal.list. A tool named here but missing from your list is off, and only the operator can enable it.
 
 Address terminals by ID (t7), name, or machine/t7 on another machine.
 
-To delegate, call terminal_run without wait, keep working, then call terminal_wait instead of polling. If it times out, wait again; if an agent's status is null, hc can't see its turns, so read its screen. With children, terminal_wait covers one parent; if yours have no parent, wait on each.
+To delegate, call terminal_run with a name and without wait, keep working, then terminal_wait instead of polling. If it times out, wait again; if an agent's status is null, read its screen. With children, terminal_wait covers one parent; if yours have no parent, wait on each.
 
-To give an agent its first task, call terminal_run with task and without wait. argv is the agent or a template (templates_list); for a template with on, put the task in argv after its name instead. Then check first_message.sent:
-- true: it was typed, so don't send it again. Call terminal_wait; if started is false, check the screen too, because the wait can end before the task begins.
+To give an agent its first task, call terminal_run with task, without wait. argv is the agent or a template (templates_list); for a template with on, put the task in argv after its name instead. Then check first_message.sent:
+- true: it was typed, so don't send it again. Call terminal_wait; if started is false, check the screen too: the wait can end before the task begins.
 - false: it was not typed. Read the screen, and use terminal_send once the agent is ready.
 - null: it may have been typed. Read the screen, and send it only if it isn't there.
-If terminal_run has no task argument, start the agent without it, call terminal_wait, check the screen, then use terminal_send.
-If terminal_run itself fails or times out, look in terminal_list before starting another.
+If terminal_run has no task argument, start the agent, call terminal_wait, read the screen, then terminal_send.
+If terminal_run fails or times out, look in terminal_list with all before starting another. On name_taken, look at that terminal: it may be someone else's, so don't kill it for the name.
 
 Status blocked means a person is needed: read the screen and ask your user. Don't answer for them with force, terminal_keys or an hc command.
 
-terminal_list includes the user's other work. Clean up (terminal_kill, terminal_rm) only what you started, once it's no longer needed.
+terminal_list includes the user's other work. Clean up (terminal_kill, terminal_rm) only what you started, once it's not needed.
 
-server_stop and server_restart affect every terminal, so they are off by default. If missing, tell the user instead of finding another way; if present, use only when asked.
+server_stop and server_restart affect every terminal: use them only when asked. If missing, tell the user; don't find another way.`
 
-hc's own errors carry a kind and usually a hint.`
+// hcServerInstructions names the terminal the bridge runs in, if any: an agent
+// with only these tools can't read HC_TERMINAL_ID. It goes first, and the whole
+// stays under 2,048 characters, because Claude Code cuts the rest.
+func hcServerInstructions(terminal string) string {
+	if terminal == "" {
+		return hcInstructions
+	}
+	return fmt.Sprintf("You are in hc terminal %[1]s, where helpers can report to you. Terminals with parent %[1]s were started from it.\n\n", terminal) + hcInstructions
+}
 
 type commonFlags struct {
 	experimentalEvents bool // stdio only
@@ -504,10 +512,13 @@ func buildRuntime(ctx context.Context, flags commonFlags, strict bool) (*runtime
 		ExperimentalEvents: flags.experimentalEvents,
 	}
 	if flags.backend == "hc" {
-		options.Instructions = hcInstructions
 		core := client.(*hc.Client)
+		// Over serve, the terminal the bridge runs in says nothing about the client.
+		if flags.stdio {
+			options.Terminal = hc.TerminalID(core.Socket())
+		}
 		options.Terminals = core.TerminalFeed
-		options.Terminal = hc.TerminalID(core.Socket())
+		options.Instructions = hcServerInstructions(options.Terminal)
 		options.Readable = hc.Readable
 	}
 	if flags.machines {
