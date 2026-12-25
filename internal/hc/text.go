@@ -106,7 +106,7 @@ func Readable(method string, result json.RawMessage) []string {
 		return nil
 	}
 	var read struct {
-		Text, Why          string
+		Text, Why, How     string
 		Complete           bool
 		First, Last, Lines int
 	}
@@ -117,6 +117,10 @@ func Readable(method string, result json.RawMessage) []string {
 		return []string{fmt.Sprintf("[lines %d-%d of %d]\n%s", read.First, read.Last, read.Lines, read.Text)}
 	}
 	if read.Complete {
+		if read.How == "screen" {
+			// hc counts a screen alone as complete when no lines were asked for.
+			return []string{read.Text, "[the screen only; pass lines, such as 100, for the history above it]"}
+		}
 		return []string{read.Text}
 	}
 	note := "[incomplete: output may be missing]"

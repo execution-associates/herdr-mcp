@@ -380,6 +380,8 @@ func TestReadable(t *testing.T) {
 		want           []string
 	}{
 		{"terminal.read", `{"text":"done\n","complete":true}`, []string{"done\n"}},
+		{"terminal.read", `{"text":"done\n","complete":true,"how":"history"}`, []string{"done\n"}},
+		{"terminal.read", `{"text":"done\n","complete":true,"how":"screen"}`, []string{"done\n", "[the screen only; pass lines, such as 100, for the history above it]"}},
 		{"terminal.read", `{"text":"wait","complete":false,"why":"blocked"}`, []string{"wait", "[incomplete: only the screen, no history, because its status is blocked; read again once that changes]"}},
 		{"terminal.read", `{"text":"wait","complete":false,"why":"gap"}`, []string{"wait", "[incomplete: output may be missing (gap)]"}},
 		{"terminal.read", `{"text":"","complete":false}`, []string{"", "[incomplete: output may be missing]"}},

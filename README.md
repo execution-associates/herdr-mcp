@@ -245,7 +245,9 @@ takes `input`, `file_write` `text`, and `terminal_put` `text` or `base64`.
 Output that isn't UTF-8 comes back unaltered as `stdout_base64` or
 `stderr_base64`. `terminal_read` and `file_read` return only text, without
 structured content. File reads start with a line like `[lines 1-40 of 200]`;
-an incomplete terminal read says so. `terminal_put` with `base64` writes a
+a terminal read says when it is incomplete, or only the screen because no `lines`
+were asked for. That stays the default because reading the history of a
+full-screen program makes `hc` scroll it. `terminal_put` with `base64` writes a
 binary file beside a live terminal, removed with it. Elsewhere, use
 `machine_exec` with `base64 -d > logo.png` as `line` and base64 `input` (`hc`
 takes 8 MB; over `serve` a whole request is limited to 4 MiB, about 3 MiB of
