@@ -121,6 +121,7 @@ type Availability struct {
 	Protocol         int    `json:"protocol,omitempty"`
 	ExpectedProtocol int    `json:"expected_protocol,omitempty"`
 	ProtocolMismatch bool   `json:"protocol_mismatch,omitempty"`
+	CoreChanged      bool   `json:"core_changed,omitempty"` // set by /healthz, for hc
 	DownForSeconds   int    `json:"down_for_seconds,omitempty"`
 	Waiting          int    `json:"waiting"`
 	InFlight         int    `json:"in_flight"`

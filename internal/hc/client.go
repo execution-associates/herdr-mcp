@@ -37,10 +37,15 @@ type Client struct {
 	sequence    atomic.Uint64
 	coreOnce    sync.Once
 	coreID      string
+	coreChanged atomic.Bool
 }
 
 // Socket is the path this client dials.
 func (c *Client) Socket() string { return c.Config.Socket }
+
+// CoreChanged reports whether the last core to answer is not the first one, so
+// that terminal calls are refused.
+func (c *Client) CoreChanged() bool { return c.coreChanged.Load() }
 
 // Call runs one hc method. A *herdr.UnavailableError means the request was not
 // sent; any failure after sending leaves its outcome unknown.
@@ -156,7 +161,9 @@ func (c *Client) hello(ctx context.Context, conn net.Conn, deadline time.Time) (
 		return "", false, fmt.Errorf("hc speaks protocol generation %d, but this herdr-mcp needs %d; install versions that match", reply.Generation, generation)
 	}
 	c.coreOnce.Do(func() { c.coreID = reply.Core.ID })
-	return reply.Version, reply.Core.ID != c.coreID, nil
+	changed := reply.Core.ID != c.coreID
+	c.coreChanged.Store(changed)
+	return reply.Version, changed, nil
 }
 
 // exchange returns the core's own error as a *herdr.APIError: hc's numeric code

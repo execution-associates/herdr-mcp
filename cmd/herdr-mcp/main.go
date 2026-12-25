@@ -171,11 +171,11 @@ func runServe(arguments []string) error {
 
 	minimalHealth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		status := bundle.Queue.Availability()
-		if status.ProtocolMismatch {
+		_, ok := healthStatus(bundle)
+		if !ok {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": !status.ProtocolMismatch})
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": ok})
 	})
 
 	httpServer := &http.Server{
@@ -620,8 +620,8 @@ func describeList(names []string) string {
 // Herdr is up, because those became different facts the moment the bridge was
 // allowed to outlive an outage. A monitor that used to alert on Herdr being
 // down must watch herdr.available instead. Only a bridge that cannot serve
-// correctly -- today, a protocol that moved out from under its tools -- still
-// answers 503.
+// correctly -- a protocol that moved out from under its tools, or an hc core
+// whose terminals are not the ones it knew -- still answers 503.
 func healthHandler(bundle *runtimeBundle) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -640,13 +640,13 @@ func healthHandler(bundle *runtimeBundle) http.HandlerFunc {
 		case r.Context().Err() == nil: // else the monitor hung up, which says nothing about Herdr
 			bundle.Queue.MarkUnreachable(err)
 		}
-		status := bundle.Queue.Availability()
+		status, ok := healthStatus(bundle)
 		w.Header().Set("Content-Type", "application/json")
-		if status.ProtocolMismatch {
+		if !ok {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		payload := map[string]any{
-			"ok":            !status.ProtocolMismatch,
+			"ok":            ok,
 			"version":       version,
 			"protocol":      bundle.Protocol,
 			"schema_digest": bundle.SchemaDigest,
@@ -660,6 +660,17 @@ func healthHandler(bundle *runtimeBundle) http.HandlerFunc {
 		}
 		_ = json.NewEncoder(w).Encode(payload)
 	}
+}
+
+// healthStatus adds to the queue's view what only the hc client knows: that
+// another core answers, and terminal calls are refused until a restart.
+func healthStatus(bundle *runtimeBundle) (status herdr.Availability, ok bool) {
+	status = bundle.Queue.Availability()
+	if client, isHC := bundle.Client.(*hc.Client); isHC && status.Available && client.CoreChanged() {
+		status.CoreChanged = true
+		status.Detail = "a different hc core answers at this socket, so terminal calls are refused; restart herdr-mcp"
+	}
+	return status, !status.ProtocolMismatch && !status.CoreChanged
 }
 
 // closeMachines tears down every forwarded SSH connection. Left alone they

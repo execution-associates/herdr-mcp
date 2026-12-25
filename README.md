@@ -547,8 +547,10 @@ fact as "Herdr is up" the moment the bridge was allowed to outlive an outage.
 Each request asks the local socket, waiting at most 3 seconds, so it notices an
 outage with no tool calls running.
 `ok` goes false, with HTTP 503, only when the bridge itself cannot serve
-correctly -- today that means Herdr came back on a different protocol than the
-one its registered tools were built from. Calls then return that mismatch rather
+correctly. With hc that is when a different core answers at the socket
+(`herdr.core_changed`), which needs a restart of `herdr-mcp`. With classic Herdr
+it means Herdr came back on a different protocol than the one its registered
+tools were built from. Calls then return that mismatch rather
 than sending well-formed requests with the wrong meaning. The next schema
 refresh normally clears it on its own by re-registering the tools; restarting
 `herdr-mcp` forces it immediately. `doctor` is unchanged and still strict: it fails if the binary,
