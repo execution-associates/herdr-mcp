@@ -40,7 +40,7 @@ const hcInstructions = `Tools are herdr-core (hc) methods: terminal_list calls t
 
 Address terminals by ID (t7), name, or machine/t7 on another machine.
 
-To delegate, call terminal_run with a name and without wait, keep working, then terminal_wait instead of polling. If it times out, wait again; if an agent's status is null, read its screen. terminal_read gives only the screen unless you pass lines. With children, terminal_wait covers one parent; if yours have no parent, wait on each.
+To delegate, call terminal_run with a name and without wait, keep working, then terminal_wait instead of polling. Do the same for a command that may take over a minute: machine_exec stops it if your client gives up. If a wait times out, wait again; if an agent's status is null, read its screen. terminal_read gives only the screen unless you pass lines. With children, terminal_wait covers one parent; if yours have no parent, wait on each.
 
 To give an agent its first task, call terminal_run with task, without wait. argv is the agent or a template (templates_list); for a template with on, put the task in argv after its name instead. Then check first_message.sent:
 - true: it was typed, so don't send it again. Call terminal_wait; if started is false, check the screen too: the wait can end before the task begins.

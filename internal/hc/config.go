@@ -25,6 +25,7 @@ type Config struct {
 	Socket         string
 	SocketFromFile bool // Socket is the config file's, not HC_SOCKET or a default
 	WaitTimeout    time.Duration
+	WaitTimeoutSet bool // the config file has a wait_timeout
 	MachineTimeout time.Duration
 }
 
@@ -59,6 +60,7 @@ func LoadConfig() (Config, error) {
 	config := Config{
 		Socket:         os.Getenv("HC_SOCKET"),
 		WaitTimeout:    max(defaultWaitTimeout, seconds(file.WaitTimeout)),
+		WaitTimeoutSet: file.WaitTimeout > 0,
 		MachineTimeout: max(defaultMachineTimeout, seconds(file.MachineTimeout)),
 	}
 	if config.Socket == "" {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,11 @@ const generation = 1
 // while a person is typing, and a terminal.put to another machine goes in
 // pieces, each bounded (remote/put.rs).
 const personBudget = 15 * time.Minute
+
+// waitDefault is how many seconds a wait takes unless told otherwise. hc's own
+// 180 outlasts the 60 s after which many MCP clients drop a call, and the answer
+// with it. Ending early costs little: hc keeps the turn for the next wait.
+const waitDefault = 50
 
 // Client makes one JSON-RPC call per connection: hc answers a plain connection
 // one call at a time, so sharing one would queue a send behind a wait.
@@ -85,6 +91,8 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 			return nil, fmt.Errorf("add cwd to %s: %w", method, err)
 		}
 	}
+
+	params = withWaitDefault(method, params)
 
 	budget := c.budget(method, params)
 	started := time.Now()
@@ -239,6 +247,36 @@ func withFolder(params json.RawMessage, folder string) (json.RawMessage, error) 
 	}
 	object["cwd"] = encoded
 	return json.Marshal(object)
+}
+
+// withWaitDefault adds waitDefault to a call that waits for a turn and has no
+// timeout, unless hc's config sets one.
+func withWaitDefault(method string, params json.RawMessage) json.RawMessage {
+	object := map[string]json.RawMessage{}
+	if len(params) > 0 && json.Unmarshal(params, &object) != nil {
+		return params // for the core to refuse
+	}
+	switch method {
+	case "terminal.wait":
+	case "terminal.run", "terminal.send":
+		if string(object["wait"]) != "true" {
+			return params
+		}
+	default:
+		return params
+	}
+	if given := object["timeout"]; given != nil && string(given) != "null" {
+		return params
+	}
+	// hc rereads its config on each call.
+	if config, err := LoadConfig(); err != nil || config.WaitTimeoutSet {
+		return params
+	}
+	object["timeout"] = json.RawMessage(strconv.Itoa(waitDefault))
+	if encoded, err := json.Marshal(object); err == nil {
+		return encoded
+	}
+	return params
 }
 
 // budget is how long to wait for an answer: past hc's own bound for the method,

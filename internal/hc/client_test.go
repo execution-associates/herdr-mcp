@@ -321,6 +321,45 @@ func TestBudgetOutlastsHCsOwnBound(t *testing.T) {
 	}
 }
 
+func TestWaitsReturnBeforeClientsGiveUp(t *testing.T) {
+	fake := fakeCore(t, greetThen(func(string) string { return done }))
+	root := isolate(t)
+	c := &Client{Config: load(t)}
+	c.Config.Socket = fake.socket
+	sent := func(method, params string) string {
+		t.Helper()
+		if _, err := c.Call(context.Background(), method, json.RawMessage(params)); err != nil {
+			t.Fatal(err)
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(fake.byMethod[method], &object); err != nil {
+			t.Fatal(err)
+		}
+		return string(object["timeout"])
+	}
+	for _, test := range []struct{ method, params, want string }{
+		{"terminal.wait", `{}`, "50"},
+		{"terminal.wait", `{"timeout":null}`, "50"},
+		{"terminal.wait", `{"timeout":0}`, "0"},
+		{"terminal.wait", `{"timeout":600}`, "600"},
+		{"terminal.send", `{"wait":true}`, "50"},
+		{"terminal.send", `{}`, ""},
+		{"terminal.run", `{"wait":true}`, "50"},
+		{"terminal.run", `{"wait":false}`, ""},
+		{"machine.exec", `{}`, ""},
+	} {
+		if got := sent(test.method, test.params); got != test.want {
+			t.Errorf("%s %s: timeout = %q, want %q", test.method, test.params, got, test.want)
+		}
+	}
+	writeConfig(t, filepath.Join(root, ".config"), "wait_timeout = 240\n")
+	if got := sent("terminal.wait", `{}`); got != "" {
+		t.Errorf("with wait_timeout in hc's config: timeout = %q", got)
+	}
+}
+
 func TestTextParams(t *testing.T) {
 	fake := fakeCore(t, greetThen(func(string) string { return `"result":{"stdout":"","stderr":""}` }))
 	c := client(t, fake.socket)
@@ -622,8 +661,8 @@ func TestTaskArguments(t *testing.T) {
 		name, args, run, reply string
 		local                  bool
 	}{
-		{"template", `{"argv":["reviewer","a"],"task":"fix it","wait":true}`, `{"argv":["reviewer","a","fix it"],"wait":true}`, template, true},
-		{"null element", `{"argv":["reviewer",null],"task":"fix it","wait":true}`, `{"argv":["reviewer",null,"fix it"],"wait":true}`, "", true},
+		{"template", `{"argv":["reviewer","a"],"task":"fix it","wait":true}`, `{"argv":["reviewer","a","fix it"],"timeout":50,"wait":true}`, template, true},
+		{"null element", `{"argv":["reviewer",null],"task":"fix it","wait":true}`, `{"argv":["reviewer",null,"fix it"],"timeout":50,"wait":true}`, "", true},
 		{"broken template", `{"argv":["broken"],"task":"fix it","wait":true}`, "", "", true},
 		{"empty argv", `{"argv":[],"task":"fix it","wait":true}`, "", "", false},
 		{"remote failure", `{"argv":["reviewer"],"task":"fix it","on":"box"}`, `{"argv":["reviewer"],"on":"box"}`, `{"address":"box/t8","template":"reviewer","first_message":{"sent":false,"reason":"dialog"}}`, false},
