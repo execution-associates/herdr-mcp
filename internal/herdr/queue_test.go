@@ -215,6 +215,30 @@ func TestQueueGivesUpAfterTheOutageGrace(t *testing.T) {
 	}
 }
 
+// Parked calls hold their slots. A call queued behind them must not get a second
+// grace period once it has one, or it outlasts its client too.
+func TestQueueCountsTheOutageGraceFromArrival(t *testing.T) {
+	const grace = time.Second
+	queue := NewQueue(context.Background(), &Client{SocketPath: filepath.Join(t.TempDir(), "absent.sock")}, 0)
+	queue.Concurrency = 1
+	queue.OutageGrace = grace
+	queue.Logf = func(string, ...any) {}
+
+	started := time.Now()
+	var calls sync.WaitGroup
+	for range 3 {
+		calls.Go(func() {
+			if _, err := queue.Call(context.Background(), "pane.list", nil); err == nil || !strings.Contains(err.Error(), "unreachable for") {
+				t.Errorf("error = %v, want one naming the outage", err)
+			}
+		})
+	}
+	calls.Wait()
+	if elapsed := time.Since(started); elapsed > 2*grace-grace/4 {
+		t.Fatalf("three calls sharing a slot took %s to give up, want about %s", elapsed, grace)
+	}
+}
+
 // A Herdr that came back on a different protocol is serving something these
 // tools no longer describe. Calling it anyway would send well-formed requests
 // with the wrong meaning, so the queue refuses and names the fix.

@@ -196,7 +196,7 @@ stops. Do not read a failed `herdr-mcp` start as "Herdr is down" any more.
   fails only when neither the binary nor the cache can supply a schema.
 - **Calls park** while the socket is unreachable and resume when it answers, so
   a Herdr restart costs latency rather than failed tool calls. Past
-  `--outage-grace` (default `2m`) a call fails with an error naming the outage
+  `--outage-grace` (default `45s`) a call fails with an error naming the outage
   and how long it has lasted.
 - **A call that already reached Herdr is never resent.** Only a failed dial is
   retried, because only a failed dial is known not to have applied anything.
