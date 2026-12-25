@@ -29,6 +29,9 @@ type Client struct {
 	// Caller is sent with methods in TakesCaller. Empty sends none.
 	Caller      string
 	TakesCaller map[string]bool
+	// MaxOutput is how many bytes of a program's or file's text one result holds.
+	// Zero is no limit.
+	MaxOutput int
 	// CallTimeout overrides the per-method budget, for tests.
 	CallTimeout func(method string, params json.RawMessage) time.Duration
 	sequence    atomic.Uint64
@@ -82,10 +85,13 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 	if err != nil && !errors.As(err, &refused) {
 		return nil, fmt.Errorf("%w; the outcome is unknown: it may have run, so check before retrying", err)
 	}
-	if err == nil && method == "machine.exec" {
-		return execResult(result)
+	if err != nil {
+		return nil, err
 	}
-	return result, err
+	if method == "machine.exec" {
+		return execResult(result, c.MaxOutput)
+	}
+	return limitText(method, result, c.MaxOutput)
 }
 
 // Ping is a hello: it reports the core's version and protocol generation.

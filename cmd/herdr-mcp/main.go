@@ -80,6 +80,7 @@ type commonFlags struct {
 	machines           bool
 	machineIdle        time.Duration
 	schemaRefresh      time.Duration
+	hcMaxOutput        int // --backend hc only
 }
 
 // runtimeBundle is what a successful startup produced, including the parts a
@@ -387,6 +388,14 @@ func selectBackend(flags *flag.FlagSet, common *commonFlags) error {
 			common.denyMethods += "," + method
 		}
 	}
+	common.hcMaxOutput = hc.DefaultMaxOutput
+	if value := os.Getenv("HERDR_MCP_HC_MAX_OUTPUT"); value != "" {
+		limit, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || limit < 0 || limit > 0 && limit < 1000 {
+			return fmt.Errorf("HERDR_MCP_HC_MAX_OUTPUT must be a number of bytes from 1000, or 0 for no limit, not %q", value)
+		}
+		common.hcMaxOutput = limit
+	}
 	// hc addresses other machines itself, and its schema is read once.
 	common.machines = false
 	common.schemaRefresh = 0
@@ -425,7 +434,7 @@ func loadHC(ctx context.Context, flags commonFlags) (*herdr.Schema, herdr.Backen
 	}
 	// Without a terminal the bridge is still a caller, so hc's wait after a send
 	// waits for the turn that send started.
-	client := &hc.Client{Config: config, TakesCaller: takesCaller, Caller: fmt.Sprintf("herdr-mcp:%d", os.Getpid())}
+	client := &hc.Client{Config: config, TakesCaller: takesCaller, MaxOutput: flags.hcMaxOutput, Caller: fmt.Sprintf("herdr-mcp:%d", os.Getpid())}
 	if flags.stdio {
 		if id := hc.TerminalID(config.Socket); id != "" {
 			client.Caller = id
