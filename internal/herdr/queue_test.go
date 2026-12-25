@@ -13,12 +13,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 // The bridge exists to outlive Herdr. A call that arrives while the socket is
 // gone must wait for it to come back, not fail the tool.
 func TestQueueParksCallsUntilHerdrReturns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	queue := NewQueue(context.Background(), &Client{SocketPath: path}, 0)
 	queue.OutageGrace = 10 * time.Second
 	queue.Logf = func(string, ...any) {}
@@ -60,7 +62,7 @@ func TestQueueParksCallsUntilHerdrReturns(t *testing.T) {
 // only a failed dial is retryable. Here the request lands and the connection
 // dies before the answer: exactly one delivery, and an error for the caller.
 func TestQueueNeverResendsARequestHerdrAlreadyReceived(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	var delivered atomic.Int64
 	stop := serveSocket(t, path, &delivered, nil) // nil response: read, then hang up
 	defer stop()
@@ -80,7 +82,7 @@ func TestQueueNeverResendsARequestHerdrAlreadyReceived(t *testing.T) {
 // The queue's first job is to stop a burst of tool calls from becoming a burst
 // of simultaneous connections that Herdr drops.
 func TestQueueBoundsConcurrentCalls(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	var inFlight, peak atomic.Int64
 	stop := serveSocket(t, path, nil, func(map[string]any) string {
 		current := inFlight.Add(1)
@@ -119,7 +121,7 @@ func TestQueueBoundsConcurrentCalls(t *testing.T) {
 // Long polls sit idle inside Herdr for minutes. If they shared the working
 // lane they would hold every slot and starve ordinary calls.
 func TestQueueKeepsLongPollsOutOfTheWorkingLane(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	release := make(chan struct{})
 	stop := serveSocket(t, path, nil, func(request map[string]any) string {
 		if method := request["method"]; method == "agent.wait" || method == "terminal.wait" || method == "terminal.put" {
@@ -163,7 +165,7 @@ func TestQueueKeepsLongPollsOutOfTheWorkingLane(t *testing.T) {
 // An unbounded queue during an outage just makes everyone wait and then fail.
 // Past the backlog the newest arrivals are told immediately.
 func TestQueueShedsPastItsBacklog(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	release := make(chan struct{})
 	stop := serveSocket(t, path, nil, func(map[string]any) string {
 		<-release

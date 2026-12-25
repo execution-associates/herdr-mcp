@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 func TestRuntimeDirRestoresMissingDirectory(t *testing.T) {
@@ -115,7 +117,7 @@ func TestDialRemoteRecreatesRuntimeDirBeforeForward(t *testing.T) {
 }
 
 func TestRemoteRetirementProtectsActiveCalls(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "remote.sock")
+	path := filepath.Join(testsocket.Dir(t), "remote.sock")
 	entered, release := make(chan struct{}), make(chan struct{})
 	stop := serveSocket(t, path, nil, func(request map[string]any) string {
 		close(entered)

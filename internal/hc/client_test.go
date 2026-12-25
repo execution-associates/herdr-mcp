@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 // core is a fake hc socket. reply returns the "result" or "error" member of an
@@ -31,12 +31,7 @@ type core struct {
 
 func fakeCore(t *testing.T, reply func(method string) string) *core {
 	t.Helper()
-	// Not t.TempDir: a socket path must stay under 104 bytes on macOS.
-	directory, err := os.MkdirTemp("", "hc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	directory := testsocket.Dir(t)
 	fake := &core{byMethod: make(map[string]json.RawMessage), socket: filepath.Join(directory, "hc.sock")}
 	listener, err := net.Listen("unix", fake.socket)
 	if err != nil {

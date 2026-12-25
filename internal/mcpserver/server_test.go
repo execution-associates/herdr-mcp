@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -38,7 +39,7 @@ const bridgeSchema = `{
 }`
 
 func TestDynamicToolBridgesToSocket(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "herdr.sock")
+	socket := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)

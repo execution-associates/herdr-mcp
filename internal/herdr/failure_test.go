@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 // A caller that walks away mid-call closes the connection out from under the
@@ -108,7 +110,7 @@ func TestConcurrentCallsOverlapOnTheSocket(t *testing.T) {
 // overlap apart from fast serial execution.
 func fakeConcurrentSocket(t *testing.T) (string, func() int, func()) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)

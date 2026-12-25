@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 func routingHerdr(t *testing.T, machines, sessions string) string {
@@ -43,7 +45,7 @@ func TestPoolDiscoversSessionsAndMachinesAddedAfterStartup(t *testing.T) {
 	if err != nil || len(roster.LocalSessions) != 0 || len(roster.Machines) != 0 {
 		t.Fatalf("initial roster = %v, err = %v", roster, err)
 	}
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	stop := serveSocket(t, path, nil, func(request map[string]any) string {
 		if request["method"] == "ping" {
 			return `{"version":"test","protocol":22}`
@@ -115,7 +117,7 @@ func TestRoutedQueueRefusesProtocolChangeBeforeDelivery(t *testing.T) {
 	var protocol atomic.Int64
 	protocol.Store(22)
 	var delivered atomic.Int64
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	stop := serveSocket(t, path, nil, func(request map[string]any) string {
 		if request["method"] == "ping" {
 			return fmt.Sprintf(`{"version":"test","protocol":%d}`, protocol.Load())
@@ -159,7 +161,7 @@ func TestRoutedQueueRefusesProtocolChangeBeforeDelivery(t *testing.T) {
 func TestRemoteSessionRouting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	dir := t.TempDir()
+	dir := testsocket.Dir(t)
 	paths := map[string]string{}
 	for _, name := range []string{"work", "other"} {
 		path := filepath.Join(dir, name+".sock")
@@ -206,7 +208,7 @@ esac
 	}
 	t.Setenv("PATH", sshDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	binary := routingHerdr(t, `[{"id":"id","label":"host","target":"host","session":"work","enabled":true}]`, `{"sessions":[]}`)
-	pool := NewPool(ctx, binary, 22, filepath.Join(t.TempDir(), "runtime"))
+	pool := NewPool(ctx, binary, 22, filepath.Join(testsocket.Dir(t), "runtime"))
 	defer pool.Close()
 	roster, err := pool.Roster(ctx)
 	if err != nil || len(roster.Machines) != 1 || len(roster.Machines[0].Sessions) != 2 || roster.Machines[0].SessionsError != "" {
@@ -364,7 +366,7 @@ func testStartupAdmission(t *testing.T, symlink bool) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	var delivered atomic.Int64
 	stop := serveSocket(t, path, nil, func(request map[string]any) string {
@@ -438,7 +440,7 @@ func TestHealthDiscoveryCacheDoesNotHideRosterUpdates(t *testing.T) {
 func TestRoutedQueueRejectsMismatchedRevival(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	queue := NewQueue(ctx, &Client{SocketPath: path}, 22)
 	queue.VerifyProtocol = true
 	queue.OutageGrace = 3 * time.Second
