@@ -102,6 +102,16 @@ func TestDynamicToolBridgesToSocket(t *testing.T) {
 			t.Errorf("%s destructive = %v, want %v", method, got, want)
 		}
 	}
+	for method, open := range map[string]bool{
+		"agent.start": true, "agent.prompt": true, "pane.send_input": true, "layout.apply": true, "plugin.action.invoke": true,
+		"machine.exec": true, "terminal.run": true, "terminal.send": true, "terminal.keys": true, "machine.add": true,
+		"agent.list": false, "pane.read": false, "pane.split": false, "workspace.close": false,
+		"terminal.list": false, "terminal.read": false, "terminal.kill": false, "file.write": false,
+	} {
+		if hint := annotations(method).OpenWorldHint; hint == nil || *hint != open {
+			t.Errorf("%s open-world hint is not %v", method, open)
+		}
+	}
 	if !annotations("server.status").ReadOnlyHint {
 		t.Errorf("server.status is not read-only")
 	}
