@@ -18,9 +18,13 @@ const (
 	defaultConcurrency     = 8
 	defaultLongConcurrency = 64
 	defaultBacklog         = 256
-	defaultOutageGrace     = 2 * time.Minute
 	probeInterval          = 500 * time.Millisecond
 	probeTimeout           = 2 * time.Second
+
+	// DefaultOutageGrace is under the 60 seconds after which a client on the
+	// TypeScript MCP SDK abandons a request by default, so that it sees the
+	// error naming the outage.
+	DefaultOutageGrace = 45 * time.Second
 )
 
 // Backend is the socket client a Queue admits calls to: the classic *Client, or
@@ -117,6 +121,7 @@ type Availability struct {
 	Protocol         int    `json:"protocol,omitempty"`
 	ExpectedProtocol int    `json:"expected_protocol,omitempty"`
 	ProtocolMismatch bool   `json:"protocol_mismatch,omitempty"`
+	CoreChanged      bool   `json:"core_changed,omitempty"` // set by /healthz, for hc
 	DownForSeconds   int    `json:"down_for_seconds,omitempty"`
 	Waiting          int    `json:"waiting"`
 	InFlight         int    `json:"in_flight"`
@@ -173,6 +178,7 @@ func (q *Queue) call(ctx context.Context, method string, params json.RawMessage,
 			q.expectProtocol.Load(), q.lastProtocol.Load())
 	}
 
+	arrived := time.Now()
 	lane := q.short
 	if longPollMethods[method] {
 		lane = q.long
@@ -185,15 +191,17 @@ func (q *Queue) call(ctx context.Context, method string, params json.RawMessage,
 	}
 	defer lane.release()
 
-	return q.callWaitingOutOutage(ctx, method, params, verify)
+	return q.callWaitingOutOutage(ctx, method, params, verify, arrived)
 }
 
-func (q *Queue) callWaitingOutOutage(ctx context.Context, method string, params json.RawMessage, verify bool) (json.RawMessage, error) {
+// arrived is before the wait for a slot: parked calls hold theirs, so counting
+// from the slot would make the calls behind them wait a second grace period.
+func (q *Queue) callWaitingOutOutage(ctx context.Context, method string, params json.RawMessage, verify bool, arrived time.Time) (json.RawMessage, error) {
 	grace := q.OutageGrace
 	if grace == 0 {
-		grace = defaultOutageGrace
+		grace = DefaultOutageGrace
 	}
-	deadline := time.Now().Add(grace)
+	deadline := arrived.Add(grace)
 
 	for {
 		result, err := q.callVerified(ctx, method, params, verify)

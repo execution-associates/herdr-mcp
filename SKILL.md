@@ -1,11 +1,46 @@
 ---
 name: herdr-mcp
-description: "Install, configure, run, expose, and troubleshoot herdr-mcp, the MCP bridge for Herdr's socket API. Use when connecting Herdr to Claude, ChatGPT, or another MCP client; installing the systemd service; configuring native private HTTPS and bearer auth, Cloudflare Tunnel, Access Managed OAuth, or Access JWT validation; restricting exposed Herdr methods; or diagnosing herdr-mcp health, schema, socket, and protocol errors."
+description: "Install, configure, run, expose, and troubleshoot herdr-mcp, the MCP bridge for Herdr's socket API and for herdr-core (hc). Use when connecting Herdr or hc to Claude, ChatGPT, or another MCP client; installing the systemd service; configuring native private HTTPS and bearer auth, Cloudflare Tunnel, Access Managed OAuth, or Access JWT validation; restricting exposed Herdr methods; or diagnosing herdr-mcp health, schema, socket, and protocol errors."
 ---
 
 # Herdr MCP
 
 `herdr-mcp` turns the active Herdr session's local socket methods into MCP tools. It supports stdio for local clients and Streamable HTTP for remote clients.
+
+This skill covers classic Herdr (the `herdr` command) unless it says otherwise.
+If the machine has herdr-core (the `hc` command) instead, start with the next
+section.
+
+## Use herdr-core (`hc`) instead
+
+Skip the Herdr plugin, `doctor` and `install-service`: they work only with
+classic Herdr, and their errors on a machine with only `hc` don't mean that the
+bridge is broken.
+
+Install the standalone binary, keep `hc` on `PATH`, and choose the backend:
+
+```bash
+go install github.com/execution-associates/herdr-mcp/cmd/herdr-mcp@latest
+claude mcp add --transport stdio --scope user hc -- herdr-mcp stdio --backend hc
+```
+
+`serve` takes `--backend hc` too. Any connected client can run commands and
+change files as the user, so expose it with care.
+
+- **Socket:** the bridge uses `HC_SOCKET`, else `socket` in hc's config, else the
+  `HC_SESSION` (or default) session. `HERDR_SOCKET_PATH` and `HERDR_BIN` are
+  ignored; `--socket` and `--herdr-bin` are refused.
+- **Check it:** call the `server_status` tool, which asks the running core. With
+  `serve`, `/healthz` reports `herdr.available` for hc as well, and
+  `herdr.core_changed` when `herdr-mcp` needs a restart because a different core
+  answers.
+- **It doesn't start:** run `hc schema` in the same environment. The bridge needs
+  it to succeed, and has no cached schema or fallback to classic Herdr.
+- **Updated `hc`:** restart the bridge to pick up new methods.
+
+The rest, such as which methods are off and how calls behave, is in the README's
+[herdr-core (`hc`) backend](https://github.com/execution-associates/herdr-mcp#herdr-core-hc-backend)
+section.
 
 ## Install through Herdr by default
 
@@ -196,7 +231,7 @@ stops. Do not read a failed `herdr-mcp` start as "Herdr is down" any more.
   fails only when neither the binary nor the cache can supply a schema.
 - **Calls park** while the socket is unreachable and resume when it answers, so
   a Herdr restart costs latency rather than failed tool calls. Past
-  `--outage-grace` (default `2m`) a call fails with an error naming the outage
+  `--outage-grace` (default `45s`) a call fails with an error naming the outage
   and how long it has lasted.
 - **A call that already reached Herdr is never resent.** Only a failed dial is
   retried, because only a failed dial is known not to have applied anything.
@@ -208,13 +243,14 @@ stops. Do not read a failed `herdr-mcp` start as "Herdr is down" any more.
 - **The detailed local `/healthz` report (unauthenticated default mode):** `ok` means the bridge is serving, not that Herdr is up. Read
   `herdr.available`, `herdr.down_for_seconds`, `herdr.waiting`, and
   `herdr.in_flight`. `ok:false` with HTTP 503 means the bridge itself cannot
-  serve correctly -- currently only a Herdr protocol that no longer matches its
-  registered tools. The next schema refresh usually clears it by re-registering
-  the tools; restarting `herdr-mcp` forces it immediately.
+  serve correctly: with hc, `herdr.core_changed`; with classic Herdr, a protocol
+  that no longer matches its registered tools, which the next schema refresh
+  usually clears by re-registering the tools. Restarting `herdr-mcp` fixes either
+  immediately.
 
 `doctor` is unchanged and stays strict: it fails when the binary is missing, the
-socket is unreachable, or the protocols disagree. Use it, not `/healthz`, to
-answer "is Herdr actually reachable right now".
+socket is unreachable, or the protocols disagree. For "is Herdr reachable right
+now", either works: `/healthz` asks the local socket on every request.
 
 ## Drive a saved SSH machine
 
@@ -287,7 +323,7 @@ Before exposing a server to another user or agent, decide whether it needs the f
 
 ## Diagnose failures
 
-- **Socket connection failure:** confirm Herdr is running and inspect `HERDR_SOCKET_PATH`. Tool calls report this only after `--outage-grace` elapses; `herdr-mcp doctor` and `/healthz`'s `herdr.available` answer immediately.
+- **Socket connection failure:** confirm Herdr is running and inspect `HERDR_SOCKET_PATH` (for hc, `HC_SOCKET`, and skip `doctor`). Tool calls report this only after `--outage-grace` elapses; `herdr-mcp doctor` and `/healthz`'s `herdr.available` answer immediately.
 - **Protocol mismatch:** ensure `HERDR_BIN` and the running Herdr server are the same release, then rerun `doctor`. If Herdr changed protocol while the bridge was running, every call reports it and `/healthz` returns 503 until the next `--schema-refresh` re-registers the tools, or until `herdr-mcp` restarts.
 - **Calls fail with "queue is saturated":** more than `--queue-depth` calls are already waiting per lane. Check `/healthz` `herdr.waiting`; if Herdr is up, raise `--max-concurrent`, and if it is down, fix that first.
 - **Tools are registered but stale:** the log says `using cached Herdr schema`. The `herdr` binary named by `--herdr-bin` could not answer; restart the service once it can.

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 // core is a fake hc socket. reply returns the "result" or "error" member of an
@@ -31,12 +31,7 @@ type core struct {
 
 func fakeCore(t *testing.T, reply func(method string) string) *core {
 	t.Helper()
-	// Not t.TempDir: a socket path must stay under 104 bytes on macOS.
-	directory, err := os.MkdirTemp("", "hc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	directory := testsocket.Dir(t)
 	fake := &core{byMethod: make(map[string]json.RawMessage), socket: filepath.Join(directory, "hc.sock")}
 	listener, err := net.Listen("unix", fake.socket)
 	if err != nil {
@@ -321,6 +316,45 @@ func TestBudgetOutlastsHCsOwnBound(t *testing.T) {
 	}
 }
 
+func TestWaitsReturnBeforeClientsGiveUp(t *testing.T) {
+	fake := fakeCore(t, greetThen(func(string) string { return done }))
+	root := isolate(t)
+	c := &Client{Config: load(t)}
+	c.Config.Socket = fake.socket
+	sent := func(method, params string) string {
+		t.Helper()
+		if _, err := c.Call(context.Background(), method, json.RawMessage(params)); err != nil {
+			t.Fatal(err)
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(fake.byMethod[method], &object); err != nil {
+			t.Fatal(err)
+		}
+		return string(object["timeout"])
+	}
+	for _, test := range []struct{ method, params, want string }{
+		{"terminal.wait", `{}`, "50"},
+		{"terminal.wait", `{"timeout":null}`, "50"},
+		{"terminal.wait", `{"timeout":0}`, "0"},
+		{"terminal.wait", `{"timeout":600}`, "600"},
+		{"terminal.send", `{"wait":true}`, "50"},
+		{"terminal.send", `{}`, ""},
+		{"terminal.run", `{"wait":true}`, "50"},
+		{"terminal.run", `{"wait":false}`, ""},
+		{"machine.exec", `{}`, ""},
+	} {
+		if got := sent(test.method, test.params); got != test.want {
+			t.Errorf("%s %s: timeout = %q, want %q", test.method, test.params, got, test.want)
+		}
+	}
+	writeConfig(t, filepath.Join(root, ".config"), "wait_timeout = 240\n")
+	if got := sent("terminal.wait", `{}`); got != "" {
+		t.Errorf("with wait_timeout in hc's config: timeout = %q", got)
+	}
+}
+
 func TestTextParams(t *testing.T) {
 	fake := fakeCore(t, greetThen(func(string) string { return `"result":{"stdout":"","stderr":""}` }))
 	c := client(t, fake.socket)
@@ -359,6 +393,34 @@ func TestTextParams(t *testing.T) {
 	}
 }
 
+// The reported problem: without cwd, a helper started, and a relative path was
+// written, in the folder the core was started in.
+func TestCallsStartInTheClientsFolder(t *testing.T) {
+	fake := fakeCore(t, greetThen(func(string) string { return done }))
+	c := client(t, fake.socket)
+	for _, test := range []struct{ folder, method, params, want string }{
+		{"/app", "terminal.run", `{"argv":["claude"]}`, `{"argv":["claude"],"cwd":"/app"}`},
+		{"/app", "terminal.run", `{"argv":["claude"],"cwd":null}`, `{"argv":["claude"],"cwd":"/app"}`},
+		{"/app", "file.write", `{"path":"notes.txt","text":""}`, `{"cwd":"/app","data":"","path":"notes.txt"}`},
+		{"/app", "file.read", `{"path":"a","cwd":"src/../lib"}`, `{"cwd":"/app/lib","path":"a"}`},
+		{"/app", "file.read", `{"path":"a","cwd":"/other"}`, `{"path":"a","cwd":"/other"}`},
+		// The folder means nothing on another machine.
+		{"/app", "file.read", `{"path":"a","on":"box"}`, `{"path":"a","on":"box"}`},
+		{"/app", "terminal.get", `{"terminal":"t7"}`, `{"terminal":"t7"}`},
+		{"", "terminal.run", `{"argv":["claude"]}`, `{"argv":["claude"]}`},
+	} {
+		c.Folder = test.folder
+		if _, err := c.Call(context.Background(), test.method, json.RawMessage(test.params)); err != nil {
+			t.Fatal(err)
+		}
+		fake.mu.Lock()
+		if got := string(fake.params); got != test.want {
+			t.Errorf("%s %s: hc got %s, want %s", test.method, test.params, got, test.want)
+		}
+		fake.mu.Unlock()
+	}
+}
+
 func TestExecStreams(t *testing.T) {
 	for _, test := range []struct{ reply, want string }{
 		{`{"code":2,"stdout":"w6k=","stderr":"bm8K"}`, `{"code":2,"stderr":"no\n","stdout":"é"}`},
@@ -380,6 +442,8 @@ func TestReadable(t *testing.T) {
 		want           []string
 	}{
 		{"terminal.read", `{"text":"done\n","complete":true}`, []string{"done\n"}},
+		{"terminal.read", `{"text":"done\n","complete":true,"how":"history"}`, []string{"done\n"}},
+		{"terminal.read", `{"text":"done\n","complete":true,"how":"screen"}`, []string{"done\n", "[the screen only; pass lines, such as 100, for the history above it]"}},
 		{"terminal.read", `{"text":"wait","complete":false,"why":"blocked"}`, []string{"wait", "[incomplete: only the screen, no history, because its status is blocked; read again once that changes]"}},
 		{"terminal.read", `{"text":"wait","complete":false,"why":"gap"}`, []string{"wait", "[incomplete: output may be missing (gap)]"}},
 		{"terminal.read", `{"text":"","complete":false}`, []string{"", "[incomplete: output may be missing]"}},
@@ -592,8 +656,8 @@ func TestTaskArguments(t *testing.T) {
 		name, args, run, reply string
 		local                  bool
 	}{
-		{"template", `{"argv":["reviewer","a"],"task":"fix it","wait":true}`, `{"argv":["reviewer","a","fix it"],"wait":true}`, template, true},
-		{"null element", `{"argv":["reviewer",null],"task":"fix it","wait":true}`, `{"argv":["reviewer",null,"fix it"],"wait":true}`, "", true},
+		{"template", `{"argv":["reviewer","a"],"task":"fix it","wait":true}`, `{"argv":["reviewer","a","fix it"],"timeout":50,"wait":true}`, template, true},
+		{"null element", `{"argv":["reviewer",null],"task":"fix it","wait":true}`, `{"argv":["reviewer",null,"fix it"],"timeout":50,"wait":true}`, "", true},
 		{"broken template", `{"argv":["broken"],"task":"fix it","wait":true}`, "", "", true},
 		{"empty argv", `{"argv":[],"task":"fix it","wait":true}`, "", "", false},
 		{"remote failure", `{"argv":["reviewer"],"task":"fix it","on":"box"}`, `{"argv":["reviewer"],"on":"box"}`, `{"address":"box/t8","template":"reviewer","first_message":{"sent":false,"reason":"dialog"}}`, false},

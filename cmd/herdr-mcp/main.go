@@ -27,34 +27,49 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 // schemaLoadBudget caps how long a degraded start waits on the Herdr binary
 // before falling back to the cached schema.
 const schemaLoadBudget = 20 * time.Second
 
+// healthProbeTimeout caps how long /healthz waits for the local socket.
+const healthProbeTimeout = 3 * time.Second
+
 const defaultDenyMethods = "events.subscribe,pane.report_agent,pane.report_agent_session,pane.report_metadata,workspace.report_metadata,pane.clear_agent_authority,pane.release_agent,pane.graphics.*,server.ssh_agent.register"
 
-const hcInstructions = `Each tool calls one herdr-core (hc) method, named with underscores for dots: terminal_list calls terminal.list. A tool named here but missing from your list is off, and only the operator can enable it.
+const hcInstructions = `Tools are herdr-core (hc) methods: terminal_list calls terminal.list. A tool named here but missing from your list is off, and only the operator can enable it.
 
 Address terminals by ID (t7), name, or machine/t7 on another machine.
 
-To delegate, call terminal_run without wait, keep working, then call terminal_wait instead of polling. If it times out, wait again; if an agent's status is null, hc can't see its turns, so read its screen. With children, terminal_wait covers one parent; if yours have no parent, wait on each.
+To delegate, call terminal_run with a name and without wait, keep working, then terminal_wait instead of polling. Do the same for a command that may take over a minute: machine_exec stops it if your client gives up. If a wait times out, wait again; if an agent's status is null, read its screen. terminal_read gives only the screen unless you pass lines. With children, terminal_wait covers one parent; if yours have no parent, wait on each.
 
-To give an agent its first task, call terminal_run with task and without wait. argv is the agent or a template (templates_list); for a template with on, put the task in argv after its name instead. Then check first_message.sent:
-- true: it was typed, so don't send it again. Call terminal_wait; if started is false, check the screen too, because the wait can end before the task begins.
+To give an agent its first task, call terminal_run with task, without wait. argv is the agent or a template (templates_list); for a template with on, put the task in argv after its name instead. Then check first_message.sent:
+- true: it was typed, so don't send it again. Call terminal_wait; if started is false, check the screen too: the wait can end before the task begins.
 - false: it was not typed. Read the screen, and use terminal_send once the agent is ready.
 - null: it may have been typed. Read the screen, and send it only if it isn't there.
-If terminal_run has no task argument, start the agent without it, call terminal_wait, check the screen, then use terminal_send.
-If terminal_run itself fails or times out, look in terminal_list before starting another.
+If terminal_run has no task argument, start the agent, call terminal_wait, read the screen, then terminal_send.
+If terminal_run fails or times out, look in terminal_list with all before starting another. On name_taken, look at that terminal: it may be someone else's, so don't kill it for the name.
 
 Status blocked means a person is needed: read the screen and ask your user. Don't answer for them with force, terminal_keys or an hc command.
 
-terminal_list includes the user's other work. Clean up (terminal_kill, terminal_rm) only what you started, once it's no longer needed.
+terminal_list includes the user's other work. Clean up (terminal_kill, terminal_rm) only what you started, once it's not needed.
 
-server_stop and server_restart affect every terminal, so they are off by default. If missing, tell the user instead of finding another way; if present, use only when asked.
+server_stop and server_restart affect every terminal: use them only when asked. If missing, tell the user; don't find another way.`
 
-hc's own errors carry a kind and usually a hint.`
+// hcServerInstructions puts first what differs per bridge: the terminal it runs
+// in, which an agent with only these tools can't read from HC_TERMINAL_ID, or
+// that the client's folder isn't known. The whole stays under 2,048 characters,
+// because Claude Code cuts the rest.
+func hcServerInstructions(terminal, folder string) string {
+	switch {
+	case terminal != "":
+		return fmt.Sprintf("You are in hc terminal %[1]s, where helpers can report to you. Terminals with parent %[1]s were started from it.\n\n", terminal) + hcInstructions
+	case folder == "":
+		return "Pass cwd, and absolute paths: without cwd, programs and files start in the core's folder, not yours.\n\n" + hcInstructions
+	}
+	return hcInstructions
+}
 
 type commonFlags struct {
 	appTools           bool
@@ -73,6 +88,7 @@ type commonFlags struct {
 	machines           bool
 	machineIdle        time.Duration
 	schemaRefresh      time.Duration
+	hcMaxOutput        int // --backend hc only
 }
 
 // runtimeBundle is what a successful startup produced, including the parts a
@@ -163,11 +179,11 @@ func runServe(arguments []string) error {
 
 	minimalHealth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		status := bundle.Queue.Availability()
-		if status.ProtocolMismatch {
+		_, ok := healthStatus(bundle)
+		if !ok {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": !status.ProtocolMismatch})
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": ok})
 	})
 
 	httpServer := &http.Server{
@@ -339,7 +355,7 @@ func addCommonFlags(flags *flag.FlagSet) *commonFlags {
 	flags.IntVar(&common.concurrency, "max-concurrent", envInt("HERDR_MCP_MAX_CONCURRENT", 8), "simultaneous Herdr calls; further calls queue")
 	flags.IntVar(&common.longConcurrency, "max-long-concurrent", envInt("HERDR_MCP_MAX_LONG_CONCURRENT", 64), "simultaneous long-poll calls (agent_wait, events_wait, pane_wait_for_output, agent_prompt; with hc: terminal_run, terminal_send, terminal_put, terminal_wait, terminal_keys, machine_exec)")
 	flags.IntVar(&common.queueDepth, "queue-depth", envInt("HERDR_MCP_QUEUE_DEPTH", 256), "calls allowed to wait per lane before new ones are shed")
-	flags.DurationVar(&common.outageGrace, "outage-grace", envDuration("HERDR_MCP_OUTAGE_GRACE", 2*time.Minute), "how long a call waits for an unreachable Herdr before failing")
+	flags.DurationVar(&common.outageGrace, "outage-grace", envDuration("HERDR_MCP_OUTAGE_GRACE", herdr.DefaultOutageGrace), "how long a call waits for an unreachable Herdr before failing")
 	flags.BoolVar(&common.machines, "machines", envBool("HERDR_MCP_MACHINES", true), "accept a \"machine\" argument routing calls to local sessions and saved Herdr SSH machines")
 	flags.DurationVar(&common.machineIdle, "machine-idle", envDuration("HERDR_MCP_MACHINE_IDLE", 15*time.Minute), "disconnect a saved machine untouched for this long; negative keeps it until shutdown")
 	flags.DurationVar(&common.schemaRefresh, "schema-refresh", envDuration("HERDR_MCP_SCHEMA_REFRESH", 5*time.Minute), "how often to re-read Herdr's schema and reload the tools if it changed; zero disables")
@@ -389,6 +405,14 @@ func selectBackend(flags *flag.FlagSet, common *commonFlags) error {
 			common.denyMethods += "," + method
 		}
 	}
+	common.hcMaxOutput = hc.DefaultMaxOutput
+	if value := os.Getenv("HERDR_MCP_HC_MAX_OUTPUT"); value != "" {
+		limit, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || limit < 0 || limit > 0 && limit < 1000 {
+			return fmt.Errorf("HERDR_MCP_HC_MAX_OUTPUT must be a number of bytes from 1000, or 0 for no limit, not %q", value)
+		}
+		common.hcMaxOutput = limit
+	}
 	// hc addresses other machines itself, and its schema is read once.
 	common.machines = false
 	common.schemaRefresh = 0
@@ -421,13 +445,22 @@ func loadHC(ctx context.Context, flags commonFlags) (*herdr.Schema, herdr.Backen
 			}
 		}
 	}
-	schema, takesCaller, err := hc.LoadSchema(ctx, "hc")
+	// A stdio client starts the bridge, normally in its own folder. Over serve the
+	// bridge's folder says nothing about the client's, nor does the / that desktop
+	// apps start it in.
+	folder := ""
+	if flags.stdio {
+		if folder, _ = os.Getwd(); folder == "/" {
+			folder = ""
+		}
+	}
+	schema, takesCaller, err := hc.LoadSchema(ctx, "hc", folder)
 	if err != nil {
 		return nil, nil, err
 	}
 	// Without a terminal the bridge is still a caller, so hc's wait after a send
 	// waits for the turn that send started.
-	client := &hc.Client{Config: config, TakesCaller: takesCaller, Caller: fmt.Sprintf("herdr-mcp:%d", os.Getpid())}
+	client := &hc.Client{Config: config, TakesCaller: takesCaller, Folder: folder, MaxOutput: flags.hcMaxOutput, Caller: fmt.Sprintf("herdr-mcp:%d", os.Getpid())}
 	if flags.stdio {
 		if id := hc.TerminalID(config.Socket); id != "" {
 			client.Caller = id
@@ -514,10 +547,13 @@ func buildRuntime(ctx context.Context, flags commonFlags, strict bool) (*runtime
 		ExperimentalEvents: flags.experimentalEvents,
 	}
 	if flags.backend == "hc" {
-		options.Instructions = hcInstructions
 		core := client.(*hc.Client)
+		// Over serve, the terminal the bridge runs in says nothing about the client.
+		if flags.stdio {
+			options.Terminal = hc.TerminalID(core.Socket())
+		}
 		options.Terminals = core.TerminalFeed
-		options.Terminal = hc.TerminalID(core.Socket())
+		options.Instructions = hcServerInstructions(options.Terminal, core.Folder)
 		options.Readable = hc.Readable
 	}
 	if flags.machines {
@@ -624,31 +660,33 @@ func describeList(names []string) string {
 // Herdr is up, because those became different facts the moment the bridge was
 // allowed to outlive an outage. A monitor that used to alert on Herdr being
 // down must watch herdr.available instead. Only a bridge that cannot serve
-// correctly -- today, a protocol that moved out from under its tools -- still
-// answers 503.
+// correctly -- a protocol that moved out from under its tools, or an hc core
+// whose terminals are not the ones it knew -- still answers 503.
 func healthHandler(bundle *runtimeBundle) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "GET required", http.StatusMethodNotAllowed)
 			return
 		}
-		status := bundle.Queue.Availability()
-		if !status.Available {
-			// A live probe costs nothing here and shortens the window between
-			// Herdr returning and /healthz admitting it.
-			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-			if _, protocol, err := bundle.Client.Ping(ctx); err == nil {
-				bundle.Queue.MarkObserved(protocol)
-				status = bundle.Queue.Availability()
-			}
-			cancel()
+		// Ask every time: the queue learns of an outage only from a failed call,
+		// so on an idle bridge it would keep saying available. This is one local
+		// connection.
+		ctx, cancel := context.WithTimeout(r.Context(), healthProbeTimeout)
+		_, protocol, err := bundle.Client.Ping(ctx)
+		cancel()
+		switch {
+		case err == nil:
+			bundle.Queue.MarkObserved(protocol)
+		case r.Context().Err() == nil: // else the monitor hung up, which says nothing about Herdr
+			bundle.Queue.MarkUnreachable(err)
 		}
+		status, ok := healthStatus(bundle)
 		w.Header().Set("Content-Type", "application/json")
-		if status.ProtocolMismatch {
+		if !ok {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		payload := map[string]any{
-			"ok":            !status.ProtocolMismatch,
+			"ok":            ok,
 			"version":       version,
 			"protocol":      bundle.Protocol,
 			"schema_digest": bundle.SchemaDigest,
@@ -662,6 +700,17 @@ func healthHandler(bundle *runtimeBundle) http.HandlerFunc {
 		}
 		_ = json.NewEncoder(w).Encode(payload)
 	}
+}
+
+// healthStatus adds to the queue's view what only the hc client knows: that
+// another core answers, and terminal calls are refused until a restart.
+func healthStatus(bundle *runtimeBundle) (status herdr.Availability, ok bool) {
+	status = bundle.Queue.Availability()
+	if client, isHC := bundle.Client.(*hc.Client); isHC && status.Available && client.CoreChanged() {
+		status.CoreChanged = true
+		status.Detail = "a different hc core answers at this socket, so terminal calls are refused; restart herdr-mcp"
+	}
+	return status, !status.ProtocolMismatch && !status.CoreChanged
 }
 
 // closeMachines tears down every forwarded SSH connection. Left alone they

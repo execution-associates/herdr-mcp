@@ -15,7 +15,7 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, takesCaller, err := parseSchema(data)
+	schema, takesCaller, err := parseSchema(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +66,7 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 		required []any
 	}{
 		{"terminal_run", []string{"task"}, nil},
+		{"terminal_list", []string{"full"}, nil},
 		{"machine_exec", []string{"input"}, nil},
 		{"file_write", []string{"text"}, []any{"text", "path"}},
 		{"terminal_put", []string{"text", "base64"}, []any{"name", "terminal"}},
@@ -86,6 +87,25 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 		encoded, _ := json.Marshal(input)
 		if test.name != "terminal_put" && strings.Contains(string(encoded), "base64") {
 			t.Errorf("%s input = %s", test.name, encoded)
+		}
+	}
+	folderOf := func(folder string) string {
+		schema, _, err := parseSchema(data, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		methods, err := schema.Methods([]string{"file.write"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return methods[0].InputSchema["properties"].(map[string]any)["cwd"].(map[string]any)["description"].(string)
+	}
+	if own, core := folderOf("/app"), folderOf(""); !strings.Contains(own, "Default: /app;") || !strings.Contains(core, "the core's folder") {
+		t.Errorf("cwd = %q over stdio, %q over serve", own, core)
+	}
+	for _, name := range []string{"terminal_wait", "terminal_run", "terminal_send"} {
+		if encoded, _ := json.Marshal(tools[name].InputSchema["properties"].(map[string]any)["timeout"]); !strings.Contains(string(encoded), "Default 50") {
+			t.Errorf("%s timeout = %s", name, encoded)
 		}
 	}
 	// No deny list brings back what the bridge never offers.

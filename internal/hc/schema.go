@@ -22,18 +22,19 @@ const (
 )
 
 // LoadSchema asks the hc binary for its schema. takesCaller names the methods
-// whose "caller" parameter the bridge owns.
-func LoadSchema(ctx context.Context, binary string) (schema *herdr.Schema, takesCaller map[string]bool, err error) {
+// whose "caller" parameter the bridge owns. folder is the client's
+// (Client.Folder), for the tools to name.
+func LoadSchema(ctx context.Context, binary, folder string) (schema *herdr.Schema, takesCaller map[string]bool, err error) {
 	output, err := herdr.RunSchema(ctx, binary, "schema")
 	if err != nil {
 		return nil, nil, err
 	}
-	return parseSchema(output)
+	return parseSchema(output, folder)
 }
 
 // parseSchema rewrites hc's OpenRPC document into the request shape
 // herdr.Schema reads, so both backends share one tool generator.
-func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
+func parseSchema(data []byte, folder string) (*herdr.Schema, map[string]bool, error) {
 	var document struct {
 		Methods []struct {
 			Name        string `json:"name"`
@@ -75,6 +76,9 @@ func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
 			method.Description = strings.Replace(method.Description, "(base64)", "as text", 1) +
 				" A stream that isn't UTF-8 comes back as stdout_base64 or stderr_base64 instead."
 		}
+		if method.Name == "terminal.list" {
+			method.Description += " Gives the facts that help choose one; terminal_get has the rest."
+		}
 		properties := map[string]any{}
 		required := []string{}
 		for _, param := range method.Params {
@@ -83,6 +87,18 @@ func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
 				continue
 			}
 			switch {
+			case param.Name == "cwd" && startsInFolder[method.Name]:
+				where := "the core's folder, which is probably not yours, so pass an absolute path"
+				if folder != "" {
+					where = folder
+				}
+				param.Schema = map[string]any{"type": []string{"string", "null"}, "description": "The folder to start in. Default: " + where + "; on another machine, its home."}
+			case param.Name == "timeout" && (method.Name == "terminal.wait" || method.Name == "terminal.run" || method.Name == "terminal.send"):
+				description := fmt.Sprintf("Seconds to wait. Default %d, or wait_timeout in hc's config. Past it, the result has reason timeout while the work goes on: call terminal_wait again. Many clients drop a call after 60 s.", waitDefault)
+				if method.Name != "terminal.wait" {
+					description = "With wait: s" + description[1:]
+				}
+				param.Schema = map[string]any{"type": []string{"number", "null"}, "description": description}
 			case method.Name == "machine.exec" && param.Name == "input":
 				param.Schema = map[string]any{"type": []string{"string", "null"}, "description": "Text for its stdin. Without it, stdin is closed."}
 			case method.Name == "file.write" && param.Name == "data":
@@ -98,6 +114,9 @@ func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
 			if param.Required {
 				required = append(required, param.Name)
 			}
+		}
+		if method.Name == "terminal.list" {
+			properties["full"] = map[string]any{"type": "boolean", "default": false, "description": "Every field of every terminal, as terminal_get gives them."}
 		}
 		if method.Name == "terminal.run" {
 			properties["task"] = map[string]any{"type": []string{"string", "null"}, "description": "The agent's first message. A template gets it after its own text; any other program gets it once it reports idle within 45 s, only without wait. With on, put a template's task in argv instead. Check first_message.sent: true = typed, false = not typed, null = unknown (such as a send held while a person types), so read the screen before resending."}

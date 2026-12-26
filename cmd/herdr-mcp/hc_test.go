@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/execution-associates/herdr-mcp/internal/hc"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -22,12 +24,7 @@ import (
 // reads is temporary, and the only hc on PATH is a script printing the fixture.
 func hcEnvironment(t *testing.T) string {
 	t.Helper()
-	// Not t.TempDir: a socket path must stay under 104 bytes on macOS.
-	root, err := os.MkdirTemp("", "hc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	root := testsocket.Dir(t)
 	fixture, err := filepath.Abs("../../internal/hc/testdata/openrpc.json")
 	if err != nil {
 		t.Fatal(err)
@@ -152,8 +149,8 @@ func TestStdioBackendHC(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	if got := session.InitializeResult().Instructions; got != hcInstructions {
-		t.Fatalf("instructions = %q", got)
+	if got := session.InitializeResult().Instructions; got != hcServerInstructions("t3", "") || !strings.HasPrefix(got, "You are in hc terminal t3,") || len(got) > 2048 {
+		t.Fatalf("instructions (%d bytes) = %q", len(got), got)
 	}
 	if !names["terminal_list"] || !names["terminal_send"] || names["server_stop"] {
 		t.Fatalf("tools = %v", names)
@@ -203,7 +200,9 @@ func TestStdioBackendHC(t *testing.T) {
 		t.Fatalf("terminal_run = %+v", task.Content[0])
 	}
 	seen("templates.list")
-	seen("terminal.run")
+	if own, _ := os.Getwd(); seen("terminal.run")["cwd"] != own {
+		t.Fatalf("the helper did not start in the bridge's folder")
+	}
 	seen("terminal.wait")
 	if params := seen("terminal.send"); params["text"] != "fix it" {
 		t.Fatalf("terminal.send = %v", params)
@@ -282,6 +281,18 @@ func TestServeBackendHCSendsItsOwnCallerAndHonoursItsPolicy(t *testing.T) {
 	}
 	if params := (<-requests)["params"].(map[string]any); params["caller"] != fmt.Sprintf("herdr-mcp:%d", os.Getpid()) {
 		t.Fatalf("serve caller: %v", params)
+	}
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+	if _, err := bundle.Server.MCP.Connect(ctx, serverSide, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "serve-test", Version: "test"}, nil).Connect(ctx, clientSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if got := session.InitializeResult().Instructions; got != hcServerInstructions("", "") || !strings.HasPrefix(got, "Pass cwd") || len(got) > 2048 {
+		t.Fatalf("serve instructions (%d bytes) = %q", len(got), got)
 	}
 }
 
@@ -415,6 +426,25 @@ func TestBackendHCPassesOnlyAConfigSocketToHCSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(other, other)
+}
+
+func TestBackendHCOutputLimit(t *testing.T) {
+	for value, want := range map[string]int{"": hc.DefaultMaxOutput, "2000": 2000, "0": 0} {
+		hcEnvironment(t)
+		t.Setenv("HERDR_MCP_HC_MAX_OUTPUT", value)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		bundle, _, _ := serveHC(ctx, t)
+		if got := bundle.Client.(*hc.Client).MaxOutput; got != want {
+			t.Errorf("%q: limit = %d, want %d", value, got, want)
+		}
+	}
+	for _, value := range []string{"-1", "10", "50k"} {
+		t.Setenv("HERDR_MCP_HC_MAX_OUTPUT", value)
+		if err := runStdio([]string{"--backend", "hc"}); err == nil || !strings.Contains(err.Error(), "HERDR_MCP_HC_MAX_OUTPUT") {
+			t.Errorf("%q: error = %v", value, err)
+		}
+	}
 }
 
 func TestBackendHCNeverFallsBackToClassic(t *testing.T) {

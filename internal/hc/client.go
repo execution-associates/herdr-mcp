@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +24,11 @@ const generation = 1
 // pieces, each bounded (remote/put.rs).
 const personBudget = 15 * time.Minute
 
+// waitDefault is how many seconds a wait takes unless told otherwise. hc's own
+// 180 outlasts the 60 s after which many MCP clients drop a call, and the answer
+// with it. Ending early costs little: hc keeps the turn for the next wait.
+const waitDefault = 50
+
 // Client makes one JSON-RPC call per connection: hc answers a plain connection
 // one call at a time, so sharing one would queue a send behind a wait.
 type Client struct {
@@ -29,15 +36,26 @@ type Client struct {
 	// Caller is sent with methods in TakesCaller. Empty sends none.
 	Caller      string
 	TakesCaller map[string]bool
+	// Folder is where calls for this machine start, as in the hc command: hc's API
+	// starts them in the core's folder. Empty leaves that alone.
+	Folder string
+	// MaxOutput is how many bytes of a program's or file's text one result holds.
+	// Zero is no limit.
+	MaxOutput int
 	// CallTimeout overrides the per-method budget, for tests.
 	CallTimeout func(method string, params json.RawMessage) time.Duration
 	sequence    atomic.Uint64
 	coreOnce    sync.Once
 	coreID      string
+	coreChanged atomic.Bool
 }
 
 // Socket is the path this client dials.
 func (c *Client) Socket() string { return c.Config.Socket }
+
+// CoreChanged reports whether the last core to answer is not the first one, so
+// that terminal calls are refused.
+func (c *Client) CoreChanged() bool { return c.coreChanged.Load() }
 
 // Call runs one hc method. A *herdr.UnavailableError means the request was not
 // sent; any failure after sending leaves its outcome unknown.
@@ -56,11 +74,25 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 	if err != nil {
 		return nil, err
 	}
+	short := false
+	if method == "terminal.list" {
+		if params, short, err = listParams(params); err != nil {
+			return nil, err
+		}
+	}
 	if c.Caller != "" && c.TakesCaller[method] {
 		if params, err = withCaller(params, c.Caller); err != nil {
 			return nil, fmt.Errorf("add caller to %s: %w", method, err)
 		}
 	}
+
+	if c.Folder != "" && startsInFolder[method] {
+		if params, err = withFolder(params, c.Folder); err != nil {
+			return nil, fmt.Errorf("add cwd to %s: %w", method, err)
+		}
+	}
+
+	params = withWaitDefault(method, params)
 
 	budget := c.budget(method, params)
 	started := time.Now()
@@ -82,10 +114,16 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 	if err != nil && !errors.As(err, &refused) {
 		return nil, fmt.Errorf("%w; the outcome is unknown: it may have run, so check before retrying", err)
 	}
-	if err == nil && method == "machine.exec" {
-		return execResult(result)
+	if err != nil {
+		return nil, err
 	}
-	return result, err
+	if method == "machine.exec" {
+		return execResult(result, c.MaxOutput)
+	}
+	if short {
+		return shortList(result)
+	}
+	return limitText(method, result, c.MaxOutput)
 }
 
 // Ping is a hello: it reports the core's version and protocol generation.
@@ -141,7 +179,9 @@ func (c *Client) hello(ctx context.Context, conn net.Conn, deadline time.Time) (
 		return "", false, fmt.Errorf("hc speaks protocol generation %d, but this herdr-mcp needs %d; install versions that match", reply.Generation, generation)
 	}
 	c.coreOnce.Do(func() { c.coreID = reply.Core.ID })
-	return reply.Version, reply.Core.ID != c.coreID, nil
+	changed := reply.Core.ID != c.coreID
+	c.coreChanged.Store(changed)
+	return reply.Version, changed, nil
 }
 
 // exchange returns the core's own error as a *herdr.APIError: hc's numeric code
@@ -176,6 +216,67 @@ func withCaller(params json.RawMessage, caller string) (json.RawMessage, error) 
 	}
 	object["caller"] = encoded
 	return json.Marshal(object)
+}
+
+// startsInFolder are the methods with a cwd.
+var startsInFolder = map[string]bool{
+	"terminal.run": true, "machine.exec": true, "file.read": true, "file.write": true, "file.edit": true,
+}
+
+// withFolder does what the hc command does: cwd is folder, or relative to it,
+// unless the call is for another machine, where folder means nothing.
+func withFolder(params json.RawMessage, folder string) (json.RawMessage, error) {
+	object := map[string]json.RawMessage{}
+	if err := json.Unmarshal(params, &object); err != nil {
+		return nil, err
+	}
+	given := func(key string) bool { return object[key] != nil && string(object[key]) != "null" }
+	if given("on") {
+		return params, nil
+	}
+	if given("cwd") {
+		var cwd string
+		if json.Unmarshal(object["cwd"], &cwd) != nil || filepath.IsAbs(cwd) {
+			return params, nil // a wrong type is for the core to refuse
+		}
+		folder = filepath.Join(folder, cwd)
+	}
+	encoded, err := json.Marshal(folder)
+	if err != nil {
+		return nil, err
+	}
+	object["cwd"] = encoded
+	return json.Marshal(object)
+}
+
+// withWaitDefault adds waitDefault to a call that waits for a turn and has no
+// timeout, unless hc's config sets one.
+func withWaitDefault(method string, params json.RawMessage) json.RawMessage {
+	object := map[string]json.RawMessage{}
+	if len(params) > 0 && json.Unmarshal(params, &object) != nil {
+		return params // for the core to refuse
+	}
+	switch method {
+	case "terminal.wait":
+	case "terminal.run", "terminal.send":
+		if string(object["wait"]) != "true" {
+			return params
+		}
+	default:
+		return params
+	}
+	if given := object["timeout"]; given != nil && string(given) != "null" {
+		return params
+	}
+	// hc rereads its config on each call.
+	if config, err := LoadConfig(); err != nil || config.WaitTimeoutSet {
+		return params
+	}
+	object["timeout"] = json.RawMessage(strconv.Itoa(waitDefault))
+	if encoded, err := json.Marshal(object); err == nil {
+		return encoded
+	}
+	return params
 }
 
 // budget is how long to wait for an answer: past hc's own bound for the method,

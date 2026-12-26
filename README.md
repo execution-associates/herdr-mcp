@@ -225,10 +225,23 @@ so check before retrying. hc tracks senders, so `terminal_wait` after your
 `terminal_send` waits for that turn. The bridge's sender name is
 `herdr-mcp:<pid>` or, for `stdio` inside a terminal of the same core, that
 terminal's ID. `terminal_wait` with `children` needs a `terminal` unless the
-bridge is `stdio` inside a terminal of the same core. All clients of one `serve`
-share a name, so one client's wait can use up the turn another client's send
-started. A failed call also carries `hc`'s `kind` and `hint`, when `hc` sends
-them.
+bridge is `stdio` inside a terminal of the same core. There, the server
+instructions also tell the agent which terminal it is in. All clients of one
+`serve` share a name, so one client's wait can use up the turn another client's
+send started. A failed call also carries `hc`'s `kind` and `hint`, when `hc`
+sends them.
+
+**Waits.** Without a `timeout`, `terminal_wait`, and `terminal_run` and
+`terminal_send` with `wait`, return after 50 seconds, not hc's 180, because many
+MCP clients drop a call after 60. The result then has `reason` `timeout`, the work
+goes on, and another `terminal_wait` picks up the same turn. A `wait_timeout` in
+hc's config is used instead if you set one. `hc` stops a `machine_exec` command
+when the client gives up on the call, so run long ones with `terminal_run`.
+
+**Folders.** Over `stdio`, commands and relative paths start in the folder the
+bridge was started in, normally your client's project, as with the `hc` command.
+Over `serve`, or if the client starts the bridge in `/`, its folder isn't known:
+pass `cwd`, or they start in the core's. On another machine (`on`), they start in its home.
 
 **First task.** Give `terminal_run` a `task` to start an agent with its first
 message. A template gets it after its own text; any other program only if it
@@ -275,14 +288,29 @@ happened. Check `herdr_app_ls` and `herdr_app_status` before repeating it.
 **Text and binary.** Commands, files and reads use plain text: `machine_exec`
 takes `input`, `file_write` `text`, and `terminal_put` `text` or `base64`.
 Output that isn't UTF-8 comes back unaltered as `stdout_base64` or
-`stderr_base64`. `terminal_read` and `file_read` return only text, without
+`stderr_base64`, unless it is long (see below). `terminal_read` and `file_read` return only text, without
 structured content. File reads start with a line like `[lines 1-40 of 200]`;
-an incomplete terminal read says so. `terminal_put` with `base64` writes a
+a terminal read says when it is incomplete, or only the screen because no `lines`
+were asked for. That stays the default because reading the history of a
+full-screen program makes `hc` scroll it. `terminal_put` with `base64` writes a
 binary file beside a live terminal, removed with it. Elsewhere, use
 `machine_exec` with `base64 -d > logo.png` as `line` and base64 `input` (`hc`
 takes 8 MB; over `serve` a whole request is limited to 4 MiB, about 3 MiB of
 binary). The folder must exist and, unlike `file_write`, this doesn't replace
 the file in one step.
+
+**Terminal list.** `terminal_list` gives the fields that help choose a terminal,
+much like `hc ls --json`: which one it is, what runs in it and where, which
+terminal started it, and its status. Empty fields are left out. `terminal_get` gives everything about
+one terminal, and `terminal_list` with `full` about all of them.
+
+**Long output.** One result holds at most 50,000 bytes of a program's or file's
+text, as `hc` itself limits `terminal_run`. Past that, `machine_exec`,
+`file_read` and `terminal_read` keep the start and the end, with a line between
+them that says how much is missing and how to get it. Long output that isn't
+UTF-8 comes back as text with the odd bytes replaced, or is left out if it is
+binary. `HERDR_MCP_HC_MAX_OUTPUT` changes the limit (in bytes, at least 1000);
+`0` removes it.
 
 **Classic only.** `doctor`, `install-service`, saved SSH machine routing and
 schema refresh; their flags, `--socket` and `--herdr-bin` are refused. To reach
@@ -526,7 +554,9 @@ parked callers are still one connection attempt every 500ms. Past
 `--outage-grace` a caller gives up with an error naming the outage and its
 duration. That grace is measured from each call's own arrival, so a call that
 lands an hour into an outage still gets a full period rather than an instant
-failure.
+failure. The default covers a normal restart and ends before the 60 seconds after
+which clients on the TypeScript MCP SDK abandon a call by default, and never see
+the error. Raise it only if your client waits longer.
 
 **Only failed dials are retried.** Once a request is on the wire, a failure is
 ambiguous -- Herdr may have applied `pane_close` and died before answering --
@@ -553,15 +583,19 @@ queue during an outage only guarantees that everyone waits and then fails.
 ```
 
 `machines` lists every saved profile and marks the ones this bridge holds a
-connection to. Reporting never dials, so polling `/healthz` cannot cost an SSH
-handshake to a sleeping laptop.
+connection to. Reporting never dials a machine, so polling `/healthz` cannot cost
+an SSH handshake to a sleeping laptop.
 
 `ok` now means the MCP endpoint is serving tools, which stopped being the same
 fact as "Herdr is up" the moment the bridge was allowed to outlive an outage.
 **A monitor that alerted on Herdr being down must watch `herdr.available`.**
+Each request asks the local socket, waiting at most 3 seconds, so it notices an
+outage with no tool calls running.
 `ok` goes false, with HTTP 503, only when the bridge itself cannot serve
-correctly -- today that means Herdr came back on a different protocol than the
-one its registered tools were built from. Calls then return that mismatch rather
+correctly. With hc that is when a different core answers at the socket
+(`herdr.core_changed`), which needs a restart of `herdr-mcp`. With classic Herdr
+it means Herdr came back on a different protocol than the one its registered
+tools were built from. Calls then return that mismatch rather
 than sending well-formed requests with the wrong meaning. The next schema
 refresh normally clears it on its own by re-registering the tools; restarting
 `herdr-mcp` forces it immediately. `doctor` is unchanged and still strict: it fails if the binary,
@@ -612,6 +646,7 @@ Common configuration:
 | `--allow-methods` | `HERDR_MCP_ALLOW_METHODS` | all methods |
 | `--deny-methods` | `HERDR_MCP_DENY_METHODS` | internal reporting, graphics, and `events.subscribe` |
 | environment only (`--backend hc`) | `HERDR_MCP_HC_ENABLE_METHODS` | unset |
+| environment only (`--backend hc`) | `HERDR_MCP_HC_MAX_OUTPUT` | `50000` |
 | `--app-tools` (`stdio --backend hc`) | none | `false` |
 | environment only (`--app-tools`) | `HERDR_MCP_APP` | `herdr-app` |
 | `--listen` | `HERDR_MCP_LISTEN` | `127.0.0.1:8091` |
@@ -627,7 +662,7 @@ Common configuration:
 | `--max-concurrent` | `HERDR_MCP_MAX_CONCURRENT` | `8` |
 | `--max-long-concurrent` | `HERDR_MCP_MAX_LONG_CONCURRENT` | `64` |
 | `--queue-depth` | `HERDR_MCP_QUEUE_DEPTH` | `256` |
-| `--outage-grace` | `HERDR_MCP_OUTAGE_GRACE` | `2m` |
+| `--outage-grace` | `HERDR_MCP_OUTAGE_GRACE` | `45s` |
 | `--machines` | `HERDR_MCP_MACHINES` | `true` |
 | `--machine-idle` | `HERDR_MCP_MACHINE_IDLE` | `15m` |
 | `--schema-refresh` | `HERDR_MCP_SCHEMA_REFRESH` | `5m` |

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -38,7 +39,7 @@ const bridgeSchema = `{
 }`
 
 func TestDynamicToolBridgesToSocket(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "herdr.sock")
+	socket := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +101,16 @@ func TestDynamicToolBridgesToSocket(t *testing.T) {
 		hint := annotations(method).DestructiveHint
 		if got := hint != nil && *hint; got != want {
 			t.Errorf("%s destructive = %v, want %v", method, got, want)
+		}
+	}
+	for method, open := range map[string]bool{
+		"agent.start": true, "agent.prompt": true, "pane.send_input": true, "layout.apply": true, "plugin.action.invoke": true,
+		"machine.exec": true, "terminal.run": true, "terminal.send": true, "terminal.keys": true, "machine.add": true,
+		"agent.list": false, "pane.read": false, "pane.split": false, "workspace.close": false,
+		"terminal.list": false, "terminal.read": false, "terminal.kill": false, "file.write": false,
+	} {
+		if hint := annotations(method).OpenWorldHint; hint == nil || *hint != open {
+			t.Errorf("%s open-world hint is not %v", method, open)
 		}
 	}
 	if !annotations("server.status").ReadOnlyHint {
