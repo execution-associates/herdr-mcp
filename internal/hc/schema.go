@@ -22,18 +22,19 @@ const (
 )
 
 // LoadSchema asks the hc binary for its schema. takesCaller names the methods
-// whose "caller" parameter the bridge owns.
-func LoadSchema(ctx context.Context, binary string) (schema *herdr.Schema, takesCaller map[string]bool, err error) {
+// whose "caller" parameter the bridge owns. folder is the client's
+// (Client.Folder), for the tools to name.
+func LoadSchema(ctx context.Context, binary, folder string) (schema *herdr.Schema, takesCaller map[string]bool, err error) {
 	output, err := herdr.RunSchema(ctx, binary, "schema")
 	if err != nil {
 		return nil, nil, err
 	}
-	return parseSchema(output)
+	return parseSchema(output, folder)
 }
 
 // parseSchema rewrites hc's OpenRPC document into the request shape
 // herdr.Schema reads, so both backends share one tool generator.
-func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
+func parseSchema(data []byte, folder string) (*herdr.Schema, map[string]bool, error) {
 	var document struct {
 		Methods []struct {
 			Name        string `json:"name"`
@@ -86,6 +87,12 @@ func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
 				continue
 			}
 			switch {
+			case param.Name == "cwd" && startsInFolder[method.Name]:
+				where := "the core's folder, which is probably not yours, so pass an absolute path"
+				if folder != "" {
+					where = folder
+				}
+				param.Schema = map[string]any{"type": []string{"string", "null"}, "description": "The folder to start in. Default: " + where + "; on another machine, its home."}
 			case method.Name == "machine.exec" && param.Name == "input":
 				param.Schema = map[string]any{"type": []string{"string", "null"}, "description": "Text for its stdin. Without it, stdin is closed."}
 			case method.Name == "file.write" && param.Name == "data":

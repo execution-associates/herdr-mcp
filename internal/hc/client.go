@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,9 @@ type Client struct {
 	// Caller is sent with methods in TakesCaller. Empty sends none.
 	Caller      string
 	TakesCaller map[string]bool
+	// Folder is where calls for this machine start, as in the hc command: hc's API
+	// starts them in the core's folder. Empty leaves that alone.
+	Folder string
 	// MaxOutput is how many bytes of a program's or file's text one result holds.
 	// Zero is no limit.
 	MaxOutput int
@@ -73,6 +77,12 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 	if c.Caller != "" && c.TakesCaller[method] {
 		if params, err = withCaller(params, c.Caller); err != nil {
 			return nil, fmt.Errorf("add caller to %s: %w", method, err)
+		}
+	}
+
+	if c.Folder != "" && startsInFolder[method] {
+		if params, err = withFolder(params, c.Folder); err != nil {
+			return nil, fmt.Errorf("add cwd to %s: %w", method, err)
 		}
 	}
 
@@ -197,6 +207,37 @@ func withCaller(params json.RawMessage, caller string) (json.RawMessage, error) 
 		return nil, err
 	}
 	object["caller"] = encoded
+	return json.Marshal(object)
+}
+
+// startsInFolder are the methods with a cwd.
+var startsInFolder = map[string]bool{
+	"terminal.run": true, "machine.exec": true, "file.read": true, "file.write": true, "file.edit": true,
+}
+
+// withFolder does what the hc command does: cwd is folder, or relative to it,
+// unless the call is for another machine, where folder means nothing.
+func withFolder(params json.RawMessage, folder string) (json.RawMessage, error) {
+	object := map[string]json.RawMessage{}
+	if err := json.Unmarshal(params, &object); err != nil {
+		return nil, err
+	}
+	given := func(key string) bool { return object[key] != nil && string(object[key]) != "null" }
+	if given("on") {
+		return params, nil
+	}
+	if given("cwd") {
+		var cwd string
+		if json.Unmarshal(object["cwd"], &cwd) != nil || filepath.IsAbs(cwd) {
+			return params, nil // a wrong type is for the core to refuse
+		}
+		folder = filepath.Join(folder, cwd)
+	}
+	encoded, err := json.Marshal(folder)
+	if err != nil {
+		return nil, err
+	}
+	object["cwd"] = encoded
 	return json.Marshal(object)
 }
 

@@ -244,8 +244,9 @@ stops. Do not read a failed `herdr-mcp` start as "Herdr is down" any more.
   `herdr.available`, `herdr.down_for_seconds`, `herdr.waiting`, and
   `herdr.in_flight`. `ok:false` with HTTP 503 means the bridge itself cannot
   serve correctly: with hc, `herdr.core_changed`; with classic Herdr, a protocol
-  that no longer matches its registered tools. For the latter, the next schema refresh usually clears it by re-registering
-  the tools; restarting `herdr-mcp` forces it immediately.
+  that no longer matches its registered tools, which the next schema refresh
+  usually clears by re-registering the tools. Restarting `herdr-mcp` fixes either
+  immediately.
 
 `doctor` is unchanged and stays strict: it fails when the binary is missing, the
 socket is unreachable, or the protocols disagree. For "is Herdr reachable right

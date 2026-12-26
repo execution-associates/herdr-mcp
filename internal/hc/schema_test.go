@@ -15,7 +15,7 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, takesCaller, err := parseSchema(data)
+	schema, takesCaller, err := parseSchema(data, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +88,20 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 		if test.name != "terminal_put" && strings.Contains(string(encoded), "base64") {
 			t.Errorf("%s input = %s", test.name, encoded)
 		}
+	}
+	folderOf := func(folder string) string {
+		schema, _, err := parseSchema(data, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		methods, err := schema.Methods([]string{"file.write"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return methods[0].InputSchema["properties"].(map[string]any)["cwd"].(map[string]any)["description"].(string)
+	}
+	if own, core := folderOf("/app"), folderOf(""); !strings.Contains(own, "Default: /app;") || !strings.Contains(core, "the core's folder") {
+		t.Errorf("cwd = %q over stdio, %q over serve", own, core)
 	}
 	// No deny list brings back what the bridge never offers.
 	all, err := schema.Methods(nil, nil)

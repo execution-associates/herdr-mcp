@@ -55,14 +55,18 @@ terminal_list includes the user's other work. Clean up (terminal_kill, terminal_
 
 server_stop and server_restart affect every terminal: use them only when asked. If missing, tell the user; don't find another way.`
 
-// hcServerInstructions names the terminal the bridge runs in, if any: an agent
-// with only these tools can't read HC_TERMINAL_ID. It goes first, and the whole
-// stays under 2,048 characters, because Claude Code cuts the rest.
-func hcServerInstructions(terminal string) string {
-	if terminal == "" {
-		return hcInstructions
+// hcServerInstructions puts first what differs per bridge: the terminal it runs
+// in, which an agent with only these tools can't read from HC_TERMINAL_ID, or
+// that the client's folder isn't known. The whole stays under 2,048 characters,
+// because Claude Code cuts the rest.
+func hcServerInstructions(terminal, folder string) string {
+	switch {
+	case terminal != "":
+		return fmt.Sprintf("You are in hc terminal %[1]s, where helpers can report to you. Terminals with parent %[1]s were started from it.\n\n", terminal) + hcInstructions
+	case folder == "":
+		return "Pass cwd, and absolute paths: without cwd, programs and files start in the core's folder, not yours.\n\n" + hcInstructions
 	}
-	return fmt.Sprintf("You are in hc terminal %[1]s, where helpers can report to you. Terminals with parent %[1]s were started from it.\n\n", terminal) + hcInstructions
+	return hcInstructions
 }
 
 type commonFlags struct {
@@ -428,13 +432,22 @@ func loadHC(ctx context.Context, flags commonFlags) (*herdr.Schema, herdr.Backen
 			}
 		}
 	}
-	schema, takesCaller, err := hc.LoadSchema(ctx, "hc")
+	// A stdio client starts the bridge, normally in its own folder. Over serve the
+	// bridge's folder says nothing about the client's, nor does the / that desktop
+	// apps start it in.
+	folder := ""
+	if flags.stdio {
+		if folder, _ = os.Getwd(); folder == "/" {
+			folder = ""
+		}
+	}
+	schema, takesCaller, err := hc.LoadSchema(ctx, "hc", folder)
 	if err != nil {
 		return nil, nil, err
 	}
 	// Without a terminal the bridge is still a caller, so hc's wait after a send
 	// waits for the turn that send started.
-	client := &hc.Client{Config: config, TakesCaller: takesCaller, MaxOutput: flags.hcMaxOutput, Caller: fmt.Sprintf("herdr-mcp:%d", os.Getpid())}
+	client := &hc.Client{Config: config, TakesCaller: takesCaller, Folder: folder, MaxOutput: flags.hcMaxOutput, Caller: fmt.Sprintf("herdr-mcp:%d", os.Getpid())}
 	if flags.stdio {
 		if id := hc.TerminalID(config.Socket); id != "" {
 			client.Caller = id
@@ -527,7 +540,7 @@ func buildRuntime(ctx context.Context, flags commonFlags, strict bool) (*runtime
 			options.Terminal = hc.TerminalID(core.Socket())
 		}
 		options.Terminals = core.TerminalFeed
-		options.Instructions = hcServerInstructions(options.Terminal)
+		options.Instructions = hcServerInstructions(options.Terminal, core.Folder)
 		options.Readable = hc.Readable
 	}
 	if flags.machines {
