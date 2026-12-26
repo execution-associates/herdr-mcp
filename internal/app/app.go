@@ -131,7 +131,7 @@ func Register(server *mcp.Server, o Options) {
 
 func add[T any](server *mcp.Server, verb, description string, handle func(context.Context, T) (*mcp.CallToolResult, error)) {
 	destructive := verb == "do"
-	closedWorld := false
+	openWorld := verb == "do"
 	tool := &mcp.Tool{
 		Name:        "herdr_app_" + verb,
 		Title:       "Herdr App " + strings.ToUpper(verb[:1]) + verb[1:],
@@ -139,7 +139,7 @@ func add[T any](server *mcp.Server, verb, description string, handle func(contex
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    !destructive,
 			DestructiveHint: &destructive,
-			OpenWorldHint:   &closedWorld,
+			OpenWorldHint:   &openWorld,
 		},
 	}
 	mcp.AddTool(server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in T) (*mcp.CallToolResult, any, error) {

@@ -73,6 +73,16 @@ case "$1" in
  commands) echo '[{"name":"future"}]' ;;
  do) printf '%s\n' "$@" ;;
 esac`)
+	tools, err := c.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		want := tool.Name == "herdr_app_do"
+		if a := tool.Annotations; a == nil || a.OpenWorldHint == nil || *a.OpenWorldHint != want {
+			t.Errorf("%s: want OpenWorldHint=%t", tool.Name, want)
+		}
+	}
 	var catalogue struct {
 		Commands []struct{ Name string }
 		Allowed  map[string][]string

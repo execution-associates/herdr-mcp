@@ -577,9 +577,6 @@ func buildRuntime(ctx context.Context, flags commonFlags, strict bool) (*runtime
 		}
 	}
 
-	if flags.appTools {
-		options.Instructions += "\nThe herdr_app_* tools are different: they act on the Herdr desktop window."
-	}
 	server, err := mcpserver.New(options)
 	if err != nil {
 		return nil, err
