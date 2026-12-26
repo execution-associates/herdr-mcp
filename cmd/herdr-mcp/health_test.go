@@ -89,6 +89,46 @@ func TestHealthzAsksTheSocketEveryTime(t *testing.T) {
 	}
 }
 
+// With a different core at the socket every terminal call is refused until a
+// restart, so a bridge that still said ok would hide it.
+func TestHealthzReportsADifferentCore(t *testing.T) {
+	directory, err := os.MkdirTemp("", "health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	socket := filepath.Join(directory, "s.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &hc.Client{Config: hc.Config{Socket: socket}}
+	queue := herdr.NewQueue(ctx, client, 1)
+	queue.Logf = func(string, ...any) {}
+	handler := healthHandler(&runtimeBundle{Server: &mcpserver.Server{}, Client: client, Queue: queue})
+	for _, test := range []struct {
+		core    string
+		changed bool
+	}{{"first", false}, {"second", true}, {"first", false}} {
+		stop := answer(t, socket, `{"generation":1,"version":"test","core":{"id":"`+test.core+`"}}`)
+		response := httptest.NewRecorder()
+		handler(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		stop()
+		var body struct {
+			OK    bool               `json:"ok"`
+			Herdr herdr.Availability `json:"herdr"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		status := http.StatusOK
+		if test.changed {
+			status = http.StatusServiceUnavailable
+		}
+		if response.Code != status || body.OK == test.changed || !body.Herdr.Available || body.Herdr.CoreChanged != test.changed {
+			t.Fatalf("core %s: %d %s", test.core, response.Code, response.Body)
+		}
+	}
+}
+
 // answer replies to every request on socket with result until stopped.
 func answer(t *testing.T, socket, result string) (stop func()) {
 	t.Helper()

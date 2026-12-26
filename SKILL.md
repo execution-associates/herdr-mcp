@@ -31,7 +31,9 @@ change files as the user, so expose it with care.
   `HC_SESSION` (or default) session. `HERDR_SOCKET_PATH` and `HERDR_BIN` are
   ignored; `--socket` and `--herdr-bin` are refused.
 - **Check it:** call the `server_status` tool, which asks the running core. With
-  `serve`, `/healthz` reports `herdr.available` for hc as well.
+  `serve`, `/healthz` reports `herdr.available` for hc as well, and
+  `herdr.core_changed` when `herdr-mcp` needs a restart because a different core
+  answers.
 - **It doesn't start:** run `hc schema` in the same environment. The bridge needs
   it to succeed, and has no cached schema or fallback to classic Herdr.
 - **Updated `hc`:** restart the bridge to pick up new methods.
@@ -241,8 +243,8 @@ stops. Do not read a failed `herdr-mcp` start as "Herdr is down" any more.
 - **The detailed local `/healthz` report (unauthenticated default mode):** `ok` means the bridge is serving, not that Herdr is up. Read
   `herdr.available`, `herdr.down_for_seconds`, `herdr.waiting`, and
   `herdr.in_flight`. `ok:false` with HTTP 503 means the bridge itself cannot
-  serve correctly -- currently only a Herdr protocol that no longer matches its
-  registered tools. The next schema refresh usually clears it by re-registering
+  serve correctly: with hc, `herdr.core_changed`; with classic Herdr, a protocol
+  that no longer matches its registered tools. For the latter, the next schema refresh usually clears it by re-registering
   the tools; restarting `herdr-mcp` forces it immediately.
 
 `doctor` is unchanged and stays strict: it fails when the binary is missing, the
