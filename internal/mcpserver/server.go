@@ -417,12 +417,12 @@ func toolTitle(method string) string {
 }
 
 func annotations(method string) *mcp.ToolAnnotations {
-	closedWorld := false
+	openWorld := isOpenWorld(method)
 	readOnly := isReadOnly(method)
 	annotation := &mcp.ToolAnnotations{
 		ReadOnlyHint:   readOnly,
 		IdempotentHint: readOnly,
-		OpenWorldHint:  &closedWorld,
+		OpenWorldHint:  &openWorld,
 	}
 	if !readOnly {
 		destructive := isDestructive(method)
@@ -466,6 +466,22 @@ func isDestructive(method string) bool {
 		if strings.HasSuffix(method, suffix) {
 			return true
 		}
+	}
+	return false
+}
+
+// isOpenWorld names the methods that reach past Herdr or hc: what they run or
+// type into can use the network. The rest only manage or read terminals.
+func isOpenWorld(method string) bool {
+	switch method {
+	case "agent.start", "agent.prompt", "agent.send_keys",
+		"pane.send_text", "pane.send_keys", "pane.send_input", "pane.link.activate",
+		"layout.apply", // its panes can carry a command
+		"command.invoke", "plugin.action.invoke", "plugin.pane.open",
+		// hc's
+		"machine.exec", "machine.add",
+		"terminal.run", "terminal.send", "terminal.keys":
+		return true
 	}
 	return false
 }
