@@ -271,7 +271,9 @@ An agent can create, name, move and select spaces and tabs, arrange panes, show
 terminals and agents, and switch or adjust layouts. Through these tools it can't
 close anything, type or paste, change the app, or add or open a mod itself, though
 an installed layout it switches to may use its own mods. The allowed list is
-fixed, and method patterns don't hide these five tools.
+fixed, and method patterns don't hide these five tools. A new space or tab
+starts in the focused terminal's folder, not the bridge's, unless the agent
+passes `folder` as an absolute path.
 
 The `argv` and `task` arguments start programs, so both are refused unless your
 method policy offers `terminal.run`; `task` also needs `terminal_run` to offer it.
