@@ -224,10 +224,11 @@ so check before retrying. hc tracks senders, so `terminal_wait` after your
 `terminal_send` waits for that turn. The bridge's sender name is
 `herdr-mcp:<pid>` or, for `stdio` inside a terminal of the same core, that
 terminal's ID. `terminal_wait` with `children` needs a `terminal` unless the
-bridge is `stdio` inside a terminal of the same core. All clients of one `serve`
-share a name, so one client's wait can use up the turn another client's send
-started. A failed call also carries `hc`'s `kind` and `hint`, when `hc` sends
-them.
+bridge is `stdio` inside a terminal of the same core. There, the server
+instructions also tell the agent which terminal it is in. All clients of one
+`serve` share a name, so one client's wait can use up the turn another client's
+send started. A failed call also carries `hc`'s `kind` and `hint`, when `hc`
+sends them.
 
 **First task.** Give `terminal_run` a `task` to start an agent with its first
 message. A template gets it after its own text; any other program only if it
