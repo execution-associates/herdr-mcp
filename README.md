@@ -254,7 +254,8 @@ without `on`. `task` is offered only while `templates_list`, `terminal_wait` and
 `terminal_send` are.
 
 **Desktop window.** To let an agent see and arrange the Herdr desktop app's
-window, start the bridge on the machine where that window is open:
+window, start the bridge on the machine where that window is open, with
+herdr-app 0.1.18 or later:
 
 ```sh
 herdr-mcp stdio --backend hc --app-tools
@@ -264,21 +265,20 @@ These tools are off by default; `serve` and classic Herdr refuse the flag.
 `herdr_app_ls` lists spaces, tabs, terminals and pane IDs. `herdr_app_status`
 shows the layout, focus and any errors. `herdr_app_commands` lists the app's
 commands and, under `allowed`, those an agent may run. `herdr_app_do` runs one,
-and the window changes at once. `herdr_app_shot` returns a screenshot of
-everything in the window, even if you deny `terminal.read`.
+and the window changes at once. `herdr_app_shot` screenshots the whole window.
 
 An agent can create, name, move and select spaces and tabs, arrange panes, show
 terminals and agents, and switch or adjust layouts. Through these tools it can't
 close anything, type or paste, change the app, or add or open a mod itself, though
-an installed layout it switches to may use its own mods. The allowed list is
-fixed, and method patterns don't hide these five tools. A new space or tab
+an installed layout it switches to may use its own mods. A new space or tab
 starts in the focused terminal's folder, not the bridge's, unless the agent
 passes `folder` as an absolute path.
 
-The `argv` and `task` arguments start programs, so both are refused unless your
-method policy offers `terminal.run`; `task` also needs `terminal_run` to offer it.
-**Denying `terminal.run` alone doesn't stop programs:** an agent can still open a
-tab with a plain shell, then type into it with `terminal_send`.
+Your method policy applies too, though all five tools stay listed. Unless it
+offers `terminal.run`, `space.new`, `tab.new`, `pane.split` and `terminal.open`
+are refused, as each starts a shell, and left out of `allowed`. `task` also needs
+`terminal_run` to offer it. Unless the policy offers `terminal.read`,
+`herdr_app_shot` is refused, because the picture shows terminal text.
 
 The bridge runs `herdr-app` from `PATH`, or the binary named in `HERDR_MCP_APP`.
 If your app uses `HERDR_APP_HOME`, give the bridge the same value so it finds that
