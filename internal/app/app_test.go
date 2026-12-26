@@ -49,11 +49,19 @@ func call(t *testing.T, c *mcp.ClientSession, verb string, args any, wantError b
 	return result.Content[0]
 }
 
+var terminalCommands = []string{"space.new", "tab.new", "pane.split", "terminal.open"}
+
 func TestRefused(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "called")
 	t.Setenv("MARKER", marker)
 	c := client(t, Options{}, `touch "$MARKER"`)
 	call(t, c, "do", map[string]any{"command": "future.command"}, true)
+	for _, command := range terminalCommands {
+		got := call(t, c, "do", map[string]string{"command": command}, true).(*mcp.TextContent).Text
+		if !strings.Contains(got, "method policy disables "+command) {
+			t.Error(got)
+		}
+	}
 	for _, key := range []string{"argv", "task"} {
 		call(t, c, "do", map[string]any{"command": "tab.new", "args": map[string]any{key: "demo"}}, true)
 	}
@@ -68,11 +76,12 @@ func TestRefused(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	c := client(t, Options{Run: true}, `
+	const script = `
 case "$1" in
  commands) echo '[{"name":"future"}]' ;;
  do) printf '%s\n' "$@" ;;
-esac`)
+esac`
+	c := client(t, Options{Run: true}, script)
 	tools, err := c.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +142,18 @@ esac`)
 	if got := call(t, c, "do", args, false).(*mcp.TextContent).Text; got != "do\ntab.new\n{\"name\":\"a b\"}\n" {
 		t.Fatal(got)
 	}
+	c = client(t, Options{}, script)
+	catalogue.Allowed = nil
+	data = call(t, c, "commands", nil, false).(*mcp.TextContent).Text
+	if err := json.Unmarshal([]byte(data), &catalogue); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range terminalCommands {
+		delete(want, command)
+	}
+	if !reflect.DeepEqual(catalogue.Allowed, want) {
+		t.Fatal(data)
+	}
 	args = map[string]any{"command": "space.next", "args": nil}
 	if got := call(t, c, "do", args, false).(*mcp.TextContent).Text; got != "do\nspace.next\n{}\n" {
 		t.Fatal(got)
@@ -150,7 +171,7 @@ func TestFailures(t *testing.T) {
 		{"do", "exec sleep 2", "tab.new may still have happened. Check herdr_app_ls and herdr_app_status before repeating it."},
 		{"ls", "exec sleep 2", "herdr-app ls gave no answer within 100ms"},
 	} {
-		var opts Options
+		opts := Options{Run: true}
 		if tc.script == "exec sleep 2" {
 			opts.Timeout = 100 * time.Millisecond
 		}
@@ -169,13 +190,20 @@ func TestFailures(t *testing.T) {
 func TestShot(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "path")
 	t.Setenv("MARKER", marker)
+	c := client(t, Options{}, `touch "$MARKER"`)
+	if got := call(t, c, "shot", nil, true).(*mcp.TextContent).Text; !strings.Contains(got, "method policy disables terminal.read") {
+		t.Error(got)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("ran app")
+	}
 	for script, want := range map[string]string{
 		`printf '\211PNG\r\n\032\nabc' > "$2"`: "",
 		"true":                                 "saved no screenshot",
 		`echo invalid > "$2"`:                  "isn't a PNG",
 		"exit 2":                               "exit status 2",
 	} {
-		c := client(t, Options{}, `printf %s "$2" > "$MARKER"
+		c := client(t, Options{Read: true}, `printf %s "$2" > "$MARKER"
 `+script)
 		got := call(t, c, "shot", nil, want != "")
 		if want != "" {

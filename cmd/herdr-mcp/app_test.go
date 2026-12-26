@@ -49,11 +49,29 @@ func TestAppPolicy(t *testing.T) {
 	fakeCore(t, filepath.Join(root, "hc.sock"))
 	binary := filepath.Join(root, "fake-app")
 	t.Setenv("HERDR_MCP_APP", binary)
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho ok\n"), 0700); err != nil {
+	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+if [ "$1" = shot ]; then
+ printf '\211PNG\r\n\032\nabc' > "$2"
+else
+ echo ok
+fi
+`), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, deny := range []string{"terminal.run", "terminal.send", ""} {
+	for _, deny := range []string{"terminal.run", "terminal.read", "terminal.send", ""} {
 		session := startStdioHC(t.Context(), t, "--app-tools", "--deny-methods", deny)
+		if deny == "terminal.run" {
+			for _, command := range []string{"space.new", "tab.new", "pane.split", "terminal.open", "space.next"} {
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "herdr_app_do", Arguments: map[string]string{"command": command}})
+				if err != nil || result.IsError != (command != "space.next") {
+					t.Errorf("deny %q, %s: %v, %v", deny, command, result, err)
+				}
+			}
+		}
+		shot, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "herdr_app_shot"})
+		if err != nil || shot.IsError != (deny == "terminal.read") {
+			t.Errorf("deny %q, shot: %v, %v", deny, shot, err)
+		}
 		for key, value := range map[string]any{"argv": []string{"demo"}, "task": "demo"} {
 			if deny == "terminal.run" && key == "task" {
 				continue

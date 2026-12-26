@@ -584,7 +584,10 @@ func buildRuntime(ctx context.Context, flags commonFlags, strict bool) (*runtime
 	if flags.appTools {
 		opts := app.Options{Binary: flags.appBinary}
 		for _, method := range server.Methods {
-			if method.Method == "terminal.run" {
+			switch method.Method {
+			case "terminal.read":
+				opts.Read = true
+			case "terminal.run":
 				opts.Run = true
 				props, _ := method.InputSchema["properties"].(map[string]any)
 				_, opts.Task = props["task"]

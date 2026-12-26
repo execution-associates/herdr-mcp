@@ -20,9 +20,9 @@ import (
 )
 
 type Options struct {
-	Binary    string
-	Timeout   time.Duration
-	Run, Task bool
+	Binary          string
+	Timeout         time.Duration
+	Run, Task, Read bool
 }
 
 func Register(server *mcp.Server, o Options) {
@@ -65,21 +65,28 @@ func Register(server *mcp.Server, o Options) {
 		"layout.select": {"stack", "child"},
 	}
 	disabled := func(key string) bool {
-		return key == "argv" && !o.Run || key == "task" && (!o.Run || !o.Task)
+		return key == "task" && !o.Task
 	}
 	allowed := make(map[string][]string, len(commands))
 	for name, keys := range commands {
+		// Commands that accept argv start a terminal even when argv is omitted.
+		if !o.Run && slices.Contains(keys, "argv") {
+			continue
+		}
 		allowed[name] = slices.DeleteFunc(slices.Clone(keys), disabled)
 	}
 
 	for verb, description := range map[string]string{
 		"ls":       "List spaces, tabs, panes and terminals in the open Herdr window.",
 		"status":   "Show layout, selection, focus, overlays and errors.",
-		"commands": "List all installed window commands and the allowed arguments, even with the window closed.",
-		"shot":     "Show the current Herdr window as a PNG.",
+		"commands": "List installed window commands, even with the window closed. See allowed for permitted commands and arguments.",
+		"shot":     "Show the current Herdr window as a PNG. Requires terminal.read.",
 	} {
 		add(server, verb, description, func(ctx context.Context, _ struct{}) (*mcp.CallToolResult, error) {
 			if verb == "shot" {
+				if !o.Read {
+					return nil, errors.New("the operator's method policy disables terminal.read, so screenshots are unavailable")
+				}
 				return o.shot(ctx)
 			}
 			data, err := o.call(ctx, verb)
@@ -104,6 +111,9 @@ func Register(server *mcp.Server, o Options) {
 	add(server, "do", advice, func(ctx context.Context, in input) (*mcp.CallToolResult, error) {
 		keys, ok := allowed[in.Command]
 		if !ok {
+			if _, known := commands[in.Command]; known {
+				return nil, errors.New("the operator's method policy disables " + in.Command)
+			}
 			return nil, errors.New("command not allowed; see herdr_app_commands")
 		}
 		if in.Args == nil {
