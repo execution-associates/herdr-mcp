@@ -66,26 +66,34 @@ func textParams(method string, params json.RawMessage) (json.RawMessage, error) 
 	return json.Marshal(args)
 }
 
-func execResult(result json.RawMessage) (json.RawMessage, error) {
+func execResult(result json.RawMessage, limit int) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(result, &fields); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"stdout", "stderr"} {
-		var stream []byte
-		if err := json.Unmarshal(fields[key], &stream); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", key, err)
+	var streams struct{ Stdout, Stderr []byte }
+	if err := json.Unmarshal(result, &streams); err != nil {
+		return nil, fmt.Errorf("decode output: %w", err)
+	}
+	outLimit, errLimit := streamLimits(limit, len(streams.Stdout), len(streams.Stderr))
+	for _, stream := range []struct {
+		key   string
+		data  []byte
+		limit int
+	}{{"stdout", streams.Stdout, outLimit}, {"stderr", streams.Stderr, errLimit}} {
+		text, cut := limitStream(stream.data, stream.limit)
+		if !cut {
+			if !utf8.Valid(stream.data) {
+				fields[stream.key+"_base64"] = fields[stream.key]
+				delete(fields, stream.key)
+				continue
+			}
+			text = string(stream.data)
 		}
-		if !utf8.Valid(stream) {
-			fields[key+"_base64"] = fields[key]
-			delete(fields, key)
-			continue
-		}
-		text, err := encodeResult(string(stream))
-		if err != nil {
+		var err error
+		if fields[stream.key], err = encodeResult(text); err != nil {
 			return nil, err
 		}
-		fields[key] = text
 	}
 	return encodeResult(fields)
 }

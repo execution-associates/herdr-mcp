@@ -243,7 +243,7 @@ without `on`. `task` is offered only while `templates_list`, `terminal_wait` and
 **Text and binary.** Commands, files and reads use plain text: `machine_exec`
 takes `input`, `file_write` `text`, and `terminal_put` `text` or `base64`.
 Output that isn't UTF-8 comes back unaltered as `stdout_base64` or
-`stderr_base64`. `terminal_read` and `file_read` return only text, without
+`stderr_base64`, unless it is long (see below). `terminal_read` and `file_read` return only text, without
 structured content. File reads start with a line like `[lines 1-40 of 200]`;
 a terminal read says when it is incomplete, or only the screen because no `lines`
 were asked for. That stays the default because reading the history of a
@@ -253,6 +253,14 @@ binary file beside a live terminal, removed with it. Elsewhere, use
 takes 8 MB; over `serve` a whole request is limited to 4 MiB, about 3 MiB of
 binary). The folder must exist and, unlike `file_write`, this doesn't replace
 the file in one step.
+
+**Long output.** One result holds at most 50,000 bytes of a program's or file's
+text, as `hc` itself limits `terminal_run`. Past that, `machine_exec`,
+`file_read` and `terminal_read` keep the start and the end, with a line between
+them that says how much is missing and how to get it. Long output that isn't
+UTF-8 comes back as text with the odd bytes replaced, or is left out if it is
+binary. `HERDR_MCP_HC_MAX_OUTPUT` changes the limit (in bytes, at least 1000);
+`0` removes it.
 
 **Classic only.** `doctor`, `install-service`, saved SSH machine routing and
 schema refresh; their flags, `--socket` and `--herdr-bin` are refused. To reach
@@ -586,6 +594,7 @@ Common configuration:
 | `--allow-methods` | `HERDR_MCP_ALLOW_METHODS` | all methods |
 | `--deny-methods` | `HERDR_MCP_DENY_METHODS` | internal reporting, graphics, and `events.subscribe` |
 | environment only (`--backend hc`) | `HERDR_MCP_HC_ENABLE_METHODS` | unset |
+| environment only (`--backend hc`) | `HERDR_MCP_HC_MAX_OUTPUT` | `50000` |
 | `--listen` | `HERDR_MCP_LISTEN` | `127.0.0.1:8091` |
 | `--require-auth` | none (generated authenticated service invariant) | `false` |
 | `--allow-private` | `HERDR_MCP_ALLOW_PRIVATE` | `false` |

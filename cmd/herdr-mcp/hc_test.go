@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/execution-associates/herdr-mcp/internal/hc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -419,6 +420,25 @@ func TestBackendHCPassesOnlyAConfigSocketToHCSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(other, other)
+}
+
+func TestBackendHCOutputLimit(t *testing.T) {
+	for value, want := range map[string]int{"": hc.DefaultMaxOutput, "2000": 2000, "0": 0} {
+		hcEnvironment(t)
+		t.Setenv("HERDR_MCP_HC_MAX_OUTPUT", value)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		bundle, _, _ := serveHC(ctx, t)
+		if got := bundle.Client.(*hc.Client).MaxOutput; got != want {
+			t.Errorf("%q: limit = %d, want %d", value, got, want)
+		}
+	}
+	for _, value := range []string{"-1", "10", "50k"} {
+		t.Setenv("HERDR_MCP_HC_MAX_OUTPUT", value)
+		if err := runStdio([]string{"--backend", "hc"}); err == nil || !strings.Contains(err.Error(), "HERDR_MCP_HC_MAX_OUTPUT") {
+			t.Errorf("%q: error = %v", value, err)
+		}
+	}
 }
 
 func TestBackendHCNeverFallsBackToClassic(t *testing.T) {
