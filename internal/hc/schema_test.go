@@ -66,6 +66,7 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 		required []any
 	}{
 		{"terminal_run", []string{"task"}, nil},
+		{"terminal_list", []string{"full"}, nil},
 		{"machine_exec", []string{"input"}, nil},
 		{"file_write", []string{"text"}, []any{"text", "path"}},
 		{"terminal_put", []string{"text", "base64"}, []any{"name", "terminal"}},

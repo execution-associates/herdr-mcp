@@ -75,6 +75,9 @@ func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
 			method.Description = strings.Replace(method.Description, "(base64)", "as text", 1) +
 				" A stream that isn't UTF-8 comes back as stdout_base64 or stderr_base64 instead."
 		}
+		if method.Name == "terminal.list" {
+			method.Description += " Gives the facts that help choose one; terminal_get has the rest."
+		}
 		properties := map[string]any{}
 		required := []string{}
 		for _, param := range method.Params {
@@ -98,6 +101,9 @@ func parseSchema(data []byte) (*herdr.Schema, map[string]bool, error) {
 			if param.Required {
 				required = append(required, param.Name)
 			}
+		}
+		if method.Name == "terminal.list" {
+			properties["full"] = map[string]any{"type": "boolean", "default": false, "description": "Every field of every terminal, as terminal_get gives them."}
 		}
 		if method.Name == "terminal.run" {
 			properties["task"] = map[string]any{"type": []string{"string", "null"}, "description": "The agent's first message. A template gets it after its own text; any other program gets it once it reports idle within 45 s, only without wait. With on, put a template's task in argv instead. Check first_message.sent: true = typed, false = not typed, null = unknown (such as a send held while a person types), so read the screen before resending."}

@@ -59,6 +59,12 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 	if err != nil {
 		return nil, err
 	}
+	short := false
+	if method == "terminal.list" {
+		if params, short, err = listParams(params); err != nil {
+			return nil, err
+		}
+	}
 	if c.Caller != "" && c.TakesCaller[method] {
 		if params, err = withCaller(params, c.Caller); err != nil {
 			return nil, fmt.Errorf("add caller to %s: %w", method, err)
@@ -90,6 +96,9 @@ func (c *Client) call(ctx context.Context, method string, params json.RawMessage
 	}
 	if method == "machine.exec" {
 		return execResult(result, c.MaxOutput)
+	}
+	if short {
+		return shortList(result)
 	}
 	return limitText(method, result, c.MaxOutput)
 }

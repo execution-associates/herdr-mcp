@@ -254,6 +254,11 @@ takes 8 MB; over `serve` a whole request is limited to 4 MiB, about 3 MiB of
 binary). The folder must exist and, unlike `file_write`, this doesn't replace
 the file in one step.
 
+**Terminal list.** `terminal_list` gives the fields that help choose a terminal,
+much like `hc ls --json`: which one it is, what runs in it and where, which
+terminal started it, and its status. Empty fields are left out. `terminal_get` gives everything about
+one terminal, and `terminal_list` with `full` about all of them.
+
 **Long output.** One result holds at most 50,000 bytes of a program's or file's
 text, as `hc` itself limits `terminal_run`. Past that, `machine_exec`,
 `file_read` and `terminal_read` keep the start and the end, with a line between
