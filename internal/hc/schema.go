@@ -93,6 +93,12 @@ func parseSchema(data []byte, folder string) (*herdr.Schema, map[string]bool, er
 					where = folder
 				}
 				param.Schema = map[string]any{"type": []string{"string", "null"}, "description": "The folder to start in. Default: " + where + "; on another machine, its home."}
+			case param.Name == "timeout" && (method.Name == "terminal.wait" || method.Name == "terminal.run" || method.Name == "terminal.send"):
+				description := fmt.Sprintf("Seconds to wait. Default %d, or wait_timeout in hc's config. Past it, the result has reason timeout while the work goes on: call terminal_wait again. Many clients drop a call after 60 s.", waitDefault)
+				if method.Name != "terminal.wait" {
+					description = "With wait: s" + description[1:]
+				}
+				param.Schema = map[string]any{"type": []string{"number", "null"}, "description": description}
 			case method.Name == "machine.exec" && param.Name == "input":
 				param.Schema = map[string]any{"type": []string{"string", "null"}, "description": "Text for its stdin. Without it, stdin is closed."}
 			case method.Name == "file.write" && param.Name == "data":

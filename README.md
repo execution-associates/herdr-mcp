@@ -230,6 +230,13 @@ instructions also tell the agent which terminal it is in. All clients of one
 send started. A failed call also carries `hc`'s `kind` and `hint`, when `hc`
 sends them.
 
+**Waits.** Without a `timeout`, `terminal_wait`, and `terminal_run` and
+`terminal_send` with `wait`, return after 50 seconds, not hc's 180, because many
+MCP clients drop a call after 60. The result then has `reason` `timeout`, the work
+goes on, and another `terminal_wait` picks up the same turn. A `wait_timeout` in
+hc's config is used instead if you set one. `hc` stops a `machine_exec` command
+when the client gives up on the call, so run long ones with `terminal_run`.
+
 **Folders.** Over `stdio`, commands and relative paths start in the folder the
 bridge was started in, normally your client's project, as with the `hc` command.
 Over `serve`, or if the client starts the bridge in `/`, its folder isn't known:

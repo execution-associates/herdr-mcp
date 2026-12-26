@@ -103,6 +103,11 @@ func TestSchemaBecomesStandaloneTools(t *testing.T) {
 	if own, core := folderOf("/app"), folderOf(""); !strings.Contains(own, "Default: /app;") || !strings.Contains(core, "the core's folder") {
 		t.Errorf("cwd = %q over stdio, %q over serve", own, core)
 	}
+	for _, name := range []string{"terminal_wait", "terminal_run", "terminal_send"} {
+		if encoded, _ := json.Marshal(tools[name].InputSchema["properties"].(map[string]any)["timeout"]); !strings.Contains(string(encoded), "Default 50") {
+			t.Errorf("%s timeout = %s", name, encoded)
+		}
+	}
 	// No deny list brings back what the bridge never offers.
 	all, err := schema.Methods(nil, nil)
 	if err != nil {
