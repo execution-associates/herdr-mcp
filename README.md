@@ -520,12 +520,14 @@ queue during an outage only guarantees that everyone waits and then fails.
 ```
 
 `machines` lists every saved profile and marks the ones this bridge holds a
-connection to. Reporting never dials, so polling `/healthz` cannot cost an SSH
-handshake to a sleeping laptop.
+connection to. Reporting never dials a machine, so polling `/healthz` cannot cost
+an SSH handshake to a sleeping laptop.
 
 `ok` now means the MCP endpoint is serving tools, which stopped being the same
 fact as "Herdr is up" the moment the bridge was allowed to outlive an outage.
 **A monitor that alerted on Herdr being down must watch `herdr.available`.**
+Each request asks the local socket, waiting at most 3 seconds, so it notices an
+outage with no tool calls running.
 `ok` goes false, with HTTP 503, only when the bridge itself cannot serve
 correctly -- today that means Herdr came back on a different protocol than the
 one its registered tools were built from. Calls then return that mismatch rather

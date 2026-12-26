@@ -213,8 +213,8 @@ stops. Do not read a failed `herdr-mcp` start as "Herdr is down" any more.
   the tools; restarting `herdr-mcp` forces it immediately.
 
 `doctor` is unchanged and stays strict: it fails when the binary is missing, the
-socket is unreachable, or the protocols disagree. Use it, not `/healthz`, to
-answer "is Herdr actually reachable right now".
+socket is unreachable, or the protocols disagree. For "is Herdr reachable right
+now", either works: `/healthz` asks the local socket on every request.
 
 ## Drive a saved SSH machine
 

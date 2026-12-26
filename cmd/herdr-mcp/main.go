@@ -31,6 +31,9 @@ const version = "0.7.0"
 // before falling back to the cached schema.
 const schemaLoadBudget = 20 * time.Second
 
+// healthProbeTimeout caps how long /healthz waits for the local socket.
+const healthProbeTimeout = 3 * time.Second
+
 const defaultDenyMethods = "events.subscribe,pane.report_agent,pane.report_agent_session,pane.report_metadata,workspace.report_metadata,pane.clear_agent_authority,pane.release_agent,pane.graphics.*,server.ssh_agent.register"
 
 const hcInstructions = `Each tool calls one herdr-core (hc) method, named with underscores for dots: terminal_list calls terminal.list. A tool named here but missing from your list is off, and only the operator can enable it.
@@ -605,17 +608,19 @@ func healthHandler(bundle *runtimeBundle) http.HandlerFunc {
 			http.Error(w, "GET required", http.StatusMethodNotAllowed)
 			return
 		}
-		status := bundle.Queue.Availability()
-		if !status.Available {
-			// A live probe costs nothing here and shortens the window between
-			// Herdr returning and /healthz admitting it.
-			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-			if _, protocol, err := bundle.Client.Ping(ctx); err == nil {
-				bundle.Queue.MarkObserved(protocol)
-				status = bundle.Queue.Availability()
-			}
-			cancel()
+		// Ask every time: the queue learns of an outage only from a failed call,
+		// so on an idle bridge it would keep saying available. This is one local
+		// connection.
+		ctx, cancel := context.WithTimeout(r.Context(), healthProbeTimeout)
+		_, protocol, err := bundle.Client.Ping(ctx)
+		cancel()
+		switch {
+		case err == nil:
+			bundle.Queue.MarkObserved(protocol)
+		case r.Context().Err() == nil: // else the monitor hung up, which says nothing about Herdr
+			bundle.Queue.MarkUnreachable(err)
 		}
+		status := bundle.Queue.Availability()
 		w.Header().Set("Content-Type", "application/json")
 		if status.ProtocolMismatch {
 			w.WriteHeader(http.StatusServiceUnavailable)
