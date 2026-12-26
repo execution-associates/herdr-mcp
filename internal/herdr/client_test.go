@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 func TestClientCallRoundTrip(t *testing.T) {
@@ -70,7 +72,7 @@ func TestClientHonorsContextCancellation(t *testing.T) {
 
 func fakeSocket(t *testing.T, respond func(map[string]any) string) (string, <-chan map[string]any, func()) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "herdr.sock")
+	path := filepath.Join(testsocket.Dir(t), "herdr.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)

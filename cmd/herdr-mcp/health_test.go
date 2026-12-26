@@ -8,13 +8,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/execution-associates/herdr-mcp/internal/hc"
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
 	"github.com/execution-associates/herdr-mcp/internal/mcpserver"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 )
 
 // The reported problem: with no tool calls to notice, /healthz went on saying
@@ -36,12 +36,7 @@ func TestHealthzAsksTheSocketEveryTime(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// Not t.TempDir: a socket path must stay under 104 bytes on macOS.
-			directory, err := os.MkdirTemp("", "health")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.RemoveAll(directory) })
+			directory := testsocket.Dir(t)
 			socket := filepath.Join(directory, "s.sock")
 			stop := answer(t, socket, test.pong)
 
@@ -92,11 +87,7 @@ func TestHealthzAsksTheSocketEveryTime(t *testing.T) {
 // With a different core at the socket every terminal call is refused until a
 // restart, so a bridge that still said ok would hide it.
 func TestHealthzReportsADifferentCore(t *testing.T) {
-	directory, err := os.MkdirTemp("", "health")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	directory := testsocket.Dir(t)
 	socket := filepath.Join(directory, "s.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

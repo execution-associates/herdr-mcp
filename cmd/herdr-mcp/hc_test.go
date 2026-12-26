@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/execution-associates/herdr-mcp/internal/hc"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -23,12 +24,7 @@ import (
 // reads is temporary, and the only hc on PATH is a script printing the fixture.
 func hcEnvironment(t *testing.T) string {
 	t.Helper()
-	// Not t.TempDir: a socket path must stay under 104 bytes on macOS.
-	root, err := os.MkdirTemp("", "hc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	root := testsocket.Dir(t)
 	fixture, err := filepath.Abs("../../internal/hc/testdata/openrpc.json")
 	if err != nil {
 		t.Fatal(err)

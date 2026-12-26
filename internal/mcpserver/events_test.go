@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -53,7 +54,7 @@ type fakeHerdr struct {
 func newFakeHerdr(t *testing.T) *fakeHerdr {
 	t.Helper()
 	fake := &fakeHerdr{
-		socket:   filepath.Join(t.TempDir(), "herdr.sock"),
+		socket:   filepath.Join(testsocket.Dir(t), "herdr.sock"),
 		statuses: map[string]string{"p1": "idle"},
 		streams:  map[string]net.Conn{},
 	}

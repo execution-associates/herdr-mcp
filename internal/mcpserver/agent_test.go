@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/execution-associates/herdr-mcp/internal/herdr"
+	"github.com/execution-associates/herdr-mcp/internal/testsocket"
 	"net"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,7 @@ func TestWaitThroughLaunchWaitsBeforeAgentWait(t *testing.T) {
 
 func testSocket(t *testing.T, response func(string) string) string {
 	t.Helper()
-	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "herdr.sock"))
+	listener, err := net.Listen("unix", filepath.Join(testsocket.Dir(t), "herdr.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
