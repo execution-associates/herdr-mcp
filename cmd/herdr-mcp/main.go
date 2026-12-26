@@ -332,7 +332,7 @@ func addCommonFlags(flags *flag.FlagSet) *commonFlags {
 	flags.IntVar(&common.concurrency, "max-concurrent", envInt("HERDR_MCP_MAX_CONCURRENT", 8), "simultaneous Herdr calls; further calls queue")
 	flags.IntVar(&common.longConcurrency, "max-long-concurrent", envInt("HERDR_MCP_MAX_LONG_CONCURRENT", 64), "simultaneous long-poll calls (agent_wait, events_wait, pane_wait_for_output, agent_prompt; with hc: terminal_run, terminal_send, terminal_put, terminal_wait, terminal_keys, machine_exec)")
 	flags.IntVar(&common.queueDepth, "queue-depth", envInt("HERDR_MCP_QUEUE_DEPTH", 256), "calls allowed to wait per lane before new ones are shed")
-	flags.DurationVar(&common.outageGrace, "outage-grace", envDuration("HERDR_MCP_OUTAGE_GRACE", 2*time.Minute), "how long a call waits for an unreachable Herdr before failing")
+	flags.DurationVar(&common.outageGrace, "outage-grace", envDuration("HERDR_MCP_OUTAGE_GRACE", herdr.DefaultOutageGrace), "how long a call waits for an unreachable Herdr before failing")
 	flags.BoolVar(&common.machines, "machines", envBool("HERDR_MCP_MACHINES", true), "accept a \"machine\" argument routing calls to local sessions and saved Herdr SSH machines")
 	flags.DurationVar(&common.machineIdle, "machine-idle", envDuration("HERDR_MCP_MACHINE_IDLE", 15*time.Minute), "disconnect a saved machine untouched for this long; negative keeps it until shutdown")
 	flags.DurationVar(&common.schemaRefresh, "schema-refresh", envDuration("HERDR_MCP_SCHEMA_REFRESH", 5*time.Minute), "how often to re-read Herdr's schema and reload the tools if it changed; zero disables")

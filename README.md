@@ -493,7 +493,9 @@ parked callers are still one connection attempt every 500ms. Past
 `--outage-grace` a caller gives up with an error naming the outage and its
 duration. That grace is measured from each call's own arrival, so a call that
 lands an hour into an outage still gets a full period rather than an instant
-failure.
+failure. The default covers a normal restart and ends before the 60 seconds after
+which clients on the TypeScript MCP SDK abandon a call by default, and never see
+the error. Raise it only if your client waits longer.
 
 **Only failed dials are retried.** Once a request is on the wire, a failure is
 ambiguous -- Herdr may have applied `pane_close` and died before answering --
@@ -594,7 +596,7 @@ Common configuration:
 | `--max-concurrent` | `HERDR_MCP_MAX_CONCURRENT` | `8` |
 | `--max-long-concurrent` | `HERDR_MCP_MAX_LONG_CONCURRENT` | `64` |
 | `--queue-depth` | `HERDR_MCP_QUEUE_DEPTH` | `256` |
-| `--outage-grace` | `HERDR_MCP_OUTAGE_GRACE` | `2m` |
+| `--outage-grace` | `HERDR_MCP_OUTAGE_GRACE` | `45s` |
 | `--machines` | `HERDR_MCP_MACHINES` | `true` |
 | `--machine-idle` | `HERDR_MCP_MACHINE_IDLE` | `15m` |
 | `--schema-refresh` | `HERDR_MCP_SCHEMA_REFRESH` | `5m` |
